@@ -12,6 +12,10 @@ CHANNELS = {
     "ROUTINE": ["fx-options", "bond-auctions", "settlements"],
 }
 
+# The channels whose posts make phones ring. Every other post is sent as a silent message: it shows up as
+# unread, with no sound and no pop-up. Add a channel's name here to let it ring too.
+PING = ["red-folder", "must-read"]
+
 CURRENCIES = {"USD", "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "All"}
 
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"

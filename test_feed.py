@@ -99,6 +99,12 @@ assert "stocks" not in feed.channels_for("financialjuice", "Treasury WI 3y yield
 assert feed.channels_for("financialjuice", "US Consumer Credit Actual 6.154B (Forecast 13.1B, Previous 27.84B)") == ["all-headlines", "econ-data"]
 assert feed.channels_for("financialjuice", "US CPI YoY Actual 3.2% (Forecast 3.1%, Previous 3.0%)") == ["all-headlines", "forex", "econ-data"]
 
+# only the channels in config.PING make phones ring: every other post goes out as a silent message
+config.PING = ["red-folder"]
+assert feed.with_ping_rule("red-folder", {"content": "x"}) == {"content": "x"}
+assert feed.with_ping_rule("forex", {"content": "x", "flags": 4}) == {"content": "x", "flags": 4 | 4096}
+assert feed.with_ping_rule("calendar", {"embeds": []}) == {"embeds": [], "flags": 4096}
+
 # calendar currency filter
 raw = [cal_event("A", "USD", "High", NOW), cal_event("B", "CNY", "High", NOW), cal_event("C", "All", "Low", NOW)]
 assert [e["title"] for e in feed.filter_calendar(raw)] == ["A", "C"]

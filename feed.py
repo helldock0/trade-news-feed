@@ -113,6 +113,14 @@ def channels_for(src, title):
     return ["all-headlines"] + hits if src == "financialjuice" else hits or ["analysis"]
 
 
+SILENT = 1 << 12  # Discord's flag for a message that arrives without a push or desktop notification
+
+
+def with_ping_rule(channel, body):
+    """body as it goes to Discord: silent, unless config.PING names the channel."""
+    return body if channel in config.PING else {**body, "flags": body.get("flags", 0) | SILENT}
+
+
 def split_messages(lines, limit=1900):
     msgs, cur = [], ""
     for line in lines:
@@ -364,7 +372,8 @@ class Discord:
         if self.ids is None:
             self.channels()
         # headlines are outside text: never let one ping anybody
-        self.call("POST", f"/channels/{self.ids[channel]}/messages", {**body, "allowed_mentions": {"parse": []}})
+        self.call("POST", f"/channels/{self.ids[channel]}/messages",
+                  {**with_ping_rule(channel, body), "allowed_mentions": {"parse": []}})
 
 
 def dry_post(channel, body):
