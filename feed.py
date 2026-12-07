@@ -7,6 +7,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,7 @@ import config
 IST = timezone(timedelta(hours=5, minutes=30))
 API = "https://discord.com/api/v10"
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
+CFTC = "https://publicreporting.cftc.gov/resource/6dca-aqww.json"  # the weekly "legacy" report, futures only
 BOT_UA = "DiscordBot (https://github.com/helldock0/trade-news-feed, 1.0)"
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 FLAGS = {"USD": "🇺🇸", "EUR": "🇪🇺", "GBP": "🇬🇧", "JPY": "🇯🇵", "AUD": "🇦🇺",
@@ -48,25 +50,52 @@ def upcoming(events, now):
             if e["ts"] > now and config.should_alert(e)]
 
 
+def local(tag):
+    return tag.rsplit("}", 1)[-1]  # the tag without its XML namespace
+
+
 def parse_rss(data):
+    """Items of an RSS 2.0 feed or an RSS 1.0 one (Bank of Canada, RBA): same idea, other namespaces and date format."""
+    out = []
+    for it in ET.fromstring(data).iter():
+        if local(it.tag) != "item":
+            continue
+        kid = {local(c.tag): (c.text or "").strip() for c in it}
+        try:
+            when = (email.utils.parsedate_to_datetime(kid["pubDate"]) if "pubDate" in kid
+                    else datetime.fromisoformat(kid["date"]))
+            ts = int(when.timestamp())
+        except (KeyError, TypeError, ValueError):
+            ts = 0
+        link = kid.get("link", "")
+        out.append({"id": kid.get("guid") or link, "title": kid.get("title", "").removeprefix("FinancialJuice: "),
+                    "link": link, "ts": ts})
+    return out
+
+
+def parse_results(data):
+    """Myfxbook's calendar feed: the events that already have an actual value."""
     out = []
     for it in ET.fromstring(data).iter("item"):
-        link = (it.findtext("link") or "").strip()
+        # the numbers sit in a small HTML table: time left, impact, previous, consensus, actual
+        cells = [" ".join(re.sub(r"<[^>]+>", " ", c).split())
+                 for c in re.findall(r"<td[^>]*>(.*?)</td>", it.findtext("description") or "", re.S)]
         try:
             ts = int(email.utils.parsedate_to_datetime(it.findtext("pubDate")).timestamp())
         except (TypeError, ValueError):
-            ts = 0
-        title = (it.findtext("title") or "").strip().removeprefix("FinancialJuice: ")
-        out.append({"id": (it.findtext("guid") or link).strip(), "title": title, "link": link, "ts": ts})
+            continue
+        if len(cells) >= 5 and cells[4]:
+            out.append({"title": (it.findtext("title") or "").strip(), "ts": ts,
+                        "previous": cells[2], "forecast": cells[3], "actual": cells[4]})
     return out
 
 
 def channels_for(src, title):
-    if src != "financialjuice":
+    if src in config.FEED_CHANNEL:
         return [config.FEED_CHANNEL[src]]
     hits = [ch for ch, kws in config.KEYWORDS.items()
             if any(re.search(rf"(?<!\w){re.escape(k)}(?!\w)", title, re.I) for k in kws)]
-    return ["all-headlines"] + hits
+    return ["all-headlines"] + hits if src == "financialjuice" else hits or ["analysis"]
 
 
 def split_messages(lines, limit=1900):
@@ -109,6 +138,11 @@ def note_for(title):
 def headline_line(it):
     note = result_note(it["title"])
     return f"• [{it['title'].replace('[', '(').replace(']', ')')}](<{it['link']}>)" + (f" **{note}**" if note else "")
+
+
+def result_line(title):
+    note = result_note(title)
+    return f"• {title}" + (f" **{note}**" if note else "")
 
 
 def alert_embed(e):
@@ -157,9 +191,35 @@ def review_lines(results):
         if d != last:
             lines.append(f"\n**{d:%A %d %b}**")
             last = d
-        note = result_note(r["title"])
-        lines.append(f"• {r['title']}" + (f" **{note}**" if note else ""))
+        lines.append(result_line(r["title"]))
     return lines if last else lines + ["No results were captured this week."]
+
+
+def positioning_url(now):
+    since = datetime.fromtimestamp(now - 16 * 86400, timezone.utc).date()  # far enough back for two weekly reports
+    markets = " OR ".join(f"market_and_exchange_names like '{start}%'" for start in config.POSITIONING.values())
+    return CFTC + "?" + urllib.parse.urlencode({
+        "$select": "market_and_exchange_names,report_date_as_yyyy_mm_dd,noncomm_positions_long_all,noncomm_positions_short_all",
+        "$where": f"report_date_as_yyyy_mm_dd >= '{since}' AND ({markets})",
+        "$order": "report_date_as_yyyy_mm_dd DESC", "$limit": 60})
+
+
+def positioning_lines(rows):
+    """Saturday's last section: which way large speculators lean in each market, this week and the week before."""
+    def lean(r):
+        net = int(r["noncomm_positions_long_all"]) - int(r["noncomm_positions_short_all"])
+        return f"net {'long' if net >= 0 else 'short'} {abs(net):,}"
+
+    lines = []
+    for name, start in config.POSITIONING.items():
+        mine = [r for r in rows if r["market_and_exchange_names"].startswith(start)]  # newest first
+        if mine:
+            lines.append(f"• {name}: {lean(mine[0])} contracts" + (f" (a week earlier: {lean(mine[1])})" if len(mine) > 1 else ""))
+    if not lines:
+        return []
+    counted = datetime.fromisoformat(rows[0]["report_date_as_yyyy_mm_dd"][:10])
+    return [f"\n**How large speculators are positioned** (CFTC futures report, counted {counted:%a %d %b})",
+            "Net long means more bets on a rise than on a fall. Net short is the opposite."] + lines
 
 
 # ---------- questions for the AI notes ----------
@@ -175,7 +235,7 @@ def results_question(events, results):
 
 
 def brief_question(recent, events, now):
-    heads = "\n".join(f"- {title}" for ts, title in recent if now - ts < 12 * 3600)
+    heads = "\n".join(f"- {title}" for ts, title, *_ in recent if now - ts < 12 * 3600)
     today = "\n".join(f"- {datetime.fromtimestamp(e['ts'], IST):%H:%M} {e['country']} {e['title']} ({e['impact']} impact)"
                       for e in todays_events(events, now))
     return (f"Headlines from the last 12 hours, oldest first:\n{heads or '- none'}\n\n"
@@ -187,15 +247,19 @@ def brief_question(recent, events, now):
 # ---------- network ----------
 
 def fetch(url):
-    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+    # the Bank of Canada and the RBA refuse a request that does not say what it accepts
+    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9",
+                                               "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return r.read()
 
 
 class Discord:
     def __init__(self, token):
-        self.token = token
-        self.guild = config.GUILD_ID
+        self.token, self.guild, self.ids = token, config.GUILD_ID, None
+
+    def channels(self):
+        """Looks up the channels, making any that config.CHANNELS names and the server lacks. Once per run, on its first post."""
         existing = self.call("GET", f"/guilds/{self.guild}/channels")
         self.ids = {}
         for cat, names in config.CHANNELS.items():
@@ -228,6 +292,8 @@ class Discord:
                 raise RuntimeError(f"Discord {method} {path} failed: HTTP {e.code} {text}") from None
 
     def post(self, channel, body):
+        if self.ids is None:
+            self.channels()
         # headlines are outside text: never let one ping anybody
         self.call("POST", f"/channels/{self.ids[channel]}/messages", {**body, "allowed_mentions": {"parse": []}})
 
@@ -269,8 +335,8 @@ def run(state, now, get, post, ask=None):
     def failed(name, e):
         print(f"{name} failed: {e}", file=sys.stderr)
         fails[name] = fails.get(name, 0) + 1
-        if fails[name] == 6:  # about half an hour: say it once, the count starts over when the source works again
-            warnings.append(f"⚠️ **{name}** has failed 6 runs in a row: {str(e)[:200]}")
+        if fails[name] == 6:  # say it once, the count starts over when the source works again
+            warnings.append(f"⚠️ **{name}** has failed 6 times in a row: {str(e)[:200]}")
 
     if now - state.get("calendar_fetched", 0) > 3600:
         try:
@@ -283,17 +349,33 @@ def run(state, now, get, post, ask=None):
     state["upcoming"] = upcoming(events, now)
     state["updated"] = now
 
+    fetched = state.setdefault("fetched", {})  # feed -> when it was last read
+    known = state.setdefault("known", [])  # feeds that have been read at least once
+    seen_set = set(state.get("seen", []))
     items = []
     for src, url in config.FEEDS.items():
+        if now - fetched.get(src, 0) < config.FEED_EVERY.get(src, 5) * 60 - 20:  # 20 s of slack for a run that starts late
+            continue
+        fetched[src] = now
         try:
-            for it in parse_rss(get(url)):
-                channels = channels_for(src, it["title"])
-                if is_result(it, events):
-                    channels.append("red-folder")
-                items.append({**it, "channels": channels})
-            fails.pop(src, None)
+            new = parse_rss(get(url))
         except Exception as e:
             failed(src, e)
+            continue
+        fails.pop(src, None)
+        if src not in known:
+            known.append(src)
+            if not seen_set.intersection(it["id"] for it in new):  # a feed added later: its backlog is old news, not posted
+                seen_set.update(it["id"] for it in new)
+                state.setdefault("seen", []).extend(it["id"] for it in new)
+        label = config.FEED_LABEL.get(src)
+        for it in new:
+            if label:
+                it["title"] = f"{label}: {it['title']}"
+            channels = channels_for(src, it["title"])
+            if is_result(it, events):
+                channels.append("red-folder")
+            items.append({**it, "src": src, "channels": channels})
     if warnings:
         post("calendar", {"content": "\n".join(warnings)})
 
@@ -305,7 +387,7 @@ def run(state, now, get, post, ask=None):
     if ask and state.get("ai") != config.AI_MODELS:  # AI just switched on, or the model list changed: show it works
         state["ai"] = list(config.AI_MODELS)
         jobs.append(("calendar", "AI notes online", "Say in one short sentence that you are ready to explain market news.",
-                     "AI notes are switched on, but no model answered. The run log on GitHub says why."))
+                     "AI notes are switched on, but no model answered. The feed's log says why."))
 
     alerted = state.setdefault("alerted", [])
     due = alerts_due(events, alerted, now)
@@ -332,6 +414,10 @@ def run(state, now, get, post, ask=None):
             state["weekly"] = week
         if ist.weekday() == 5 and state.get("reviewed") != week:
             lines = review_lines(results.values())
+            try:
+                lines += positioning_lines(json.loads(get(positioning_url(now))))
+            except Exception as e:
+                failed("cftc", e)
             for text in split_messages(lines):
                 post("calendar", {"content": text})
             if results:
@@ -341,15 +427,40 @@ def run(state, now, get, post, ask=None):
             results.clear()
 
     seen = state["seen"]
-    seen_set = set(seen)
     fresh = sorted({it["id"]: it for it in items if it["id"] not in seen_set}.values(), key=lambda it: it["ts"])
     new_results = [it for it in fresh if "red-folder" in it["channels"]]
     # keyed by id: a headline that is posted again after a failed run still counts once
     results.update({it["id"]: {"title": it["title"], "ts": it["ts"]} for it in new_results})
     if new_results:
         jobs.append(("red-folder", "What it means", results_question(events, new_results), ""))
-    recent = state.get("recent", []) + [[it["ts"], it["title"]] for it in fresh]
-    state["recent"] = [r for r in recent if now - r[0] < 86400][-400:]  # the last day's headlines, for the morning brief
+
+    # FinancialJuice words some results as plain news (a rate decision, say). From five minutes after a red-folder
+    # event that still has no result, Myfxbook's calendar is asked on each run, until a quarter of an hour has passed.
+    waiting = [e for e in events if config.should_alert(e) and 300 <= now - e["ts"] <= 900
+               and "result|" + ev_key(e) not in alerted and not any(follows(r, e) for r in results.values())]
+    if waiting:
+        try:
+            rows = parse_results(get(config.RESULTS_URL))
+            fails.pop("myfxbook", None)
+        except Exception as e:
+            rows = []
+            failed("myfxbook", e)
+        found = {}
+        for e in waiting:
+            for r in rows:  # same minute, same country: Myfxbook and Forex Factory name events too differently to match by name
+                if abs(r["ts"] - e["ts"]) <= 60 and r["title"].startswith(tuple(config.RESULTS_COUNTRY.get(e["country"], ()))):
+                    found[f"myfxbook|{r['title']}|{r['ts']}"] = {"ts": r["ts"], "title": (
+                        f"{r['title']} Actual {r['actual']} (Forecast {r['forecast'] or '-'}, Previous {r['previous'] or '-'})")}
+                    if "result|" + ev_key(e) not in alerted:
+                        alerted.append("result|" + ev_key(e))
+        if found:
+            post("red-folder", {"content": "\n".join(result_line(r["title"]) for r in found.values())})
+            results.update(found)
+            jobs.append(("red-folder", "What it means", results_question(events, list(found.values())), ""))
+
+    # the last day's headlines: the morning brief is written from them and the desk's terminal page shows them
+    recent = state.get("recent", []) + [[it["ts"], it["title"], it["link"], it["src"]] for it in fresh]
+    state["recent"] = [r for r in recent if now - r[0] < 86400][-400:]
     by_channel = {}
     for it in fresh:
         for ch in it["channels"]:
@@ -398,8 +509,11 @@ def main():
         run(state, int(time.time()), fetch, post, make_ask(key) if key and config.AI_MODELS else None)
     finally:
         if not dry:
-            with open("state.json", "w", encoding="utf-8") as f:
+            # written beside the file, then swapped in: the desk's pages read state.json while the feed runs,
+            # and a power cut must not leave half a file
+            with open("state.json.tmp", "w", encoding="utf-8") as f:
                 json.dump(state, f)
+            os.replace("state.json.tmp", "state.json")
 
 
 if __name__ == "__main__":

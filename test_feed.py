@@ -40,18 +40,26 @@ def rss(items):
     return f"<rss><channel>{body}</channel></rss>".encode()
 
 
-def make_get(calendar, fj_items):
+def make_get(calendar, fj_items, extra=None):
     def get(url):
+        for start, body in (extra or {}).items():
+            if url.startswith(start):
+                return body
         if url == config.CALENDAR_URL:
             return json.dumps(calendar).encode()
         return rss(fj_items) if url == config.FEEDS["financialjuice"] else b"<rss><channel></channel></rss>"
     return get
 
 
-def run(state, now, calendar=(), fj=(), ask=None):
+def run(state, now, calendar=(), fj=(), ask=None, extra=None):
     sent = []
-    feed.run(state, now, make_get(list(calendar), list(fj)), lambda ch, body: sent.append((ch, body)), ask)
+    feed.run(state, now, make_get(list(calendar), list(fj), extra), lambda ch, body: sent.append((ch, body)), ask)
     return sent
+
+
+def old():
+    """The state of a feed that has run before: something seen, every feed read at least once."""
+    return {"seen": ["old"], "known": list(config.FEEDS)}
 
 
 # keyword routing
@@ -71,7 +79,7 @@ assert feed.filter_calendar(raw)[0]["ts"] == NOW
 # 35 minute window and alert-once
 cal = [cal_event("In10", "USD", "High", NOW + 600), cal_event("In40", "USD", "High", NOW + 2400),
        cal_event("Past", "USD", "High", NOW - 300), cal_event("Med", "USD", "Medium", NOW + 600)]
-state = {"seen": ["old"]}
+state = old()
 sent = run(state, NOW, cal)
 alerts = [b for ch, b in sent if ch == "red-folder"]
 assert len(alerts) == 1 and "In10" in alerts[0]["embeds"][0]["title"], sent
@@ -81,8 +89,8 @@ later = [b["embeds"][0]["title"] for ch, b in run(state, NOW + 600, cal) if ch =
 assert len(later) == 1 and later[0].endswith("In40")  # enters the window ten minutes on
 
 # briefing once a day, weekly once on Monday, nothing before 06:00 IST
-assert not [1 for ch, _ in run({"seen": ["old"]}, NOW, cal) if ch == "calendar"]
-state = {"seen": ["old"]}
+assert not [1 for ch, _ in run(old(), NOW, cal) if ch == "calendar"]
+state = old()
 sent = run(state, SEVEN, cal)
 assert [ch for ch, _ in sent].count("calendar") == 2
 assert not [1 for ch, _ in run(state, SEVEN + 300, cal) if ch == "calendar"]
@@ -101,7 +109,7 @@ assert run(state, NOW + 900, [], fj + [(3, "Goldman buys Gold")]) == []  # not r
 
 # more than 30 new items: newest 30 kept
 many = [(i, f"Item {i}") for i in range(100, 140)]
-sent = run({"seen": ["old"]}, NOW, [], many)
+sent = run(old(), NOW, [], many)
 assert sent[0][1]["content"].count("•") == 30 and "Item 139" in sent[0][1]["content"] and "Item 109" not in sent[0][1]["content"]
 
 # message splitting
@@ -113,7 +121,7 @@ assert "\n".join(msgs).split("\n") == lines
 # upcoming: shape, order, only future alert-worthy events
 cal = [cal_event("Later", "EUR", "High", NOW + 7200), cal_event("Soon", "USD", "High", NOW + 600),
        cal_event("Gone", "USD", "High", NOW - 60), cal_event("Meh", "USD", "Low", NOW + 60)]
-state = {"seen": ["old"]}
+state = old()
 run(state, NOW, cal)
 up = state["upcoming"]
 assert [e["title"] for e in up] == ["Soon", "Later"]
@@ -137,12 +145,12 @@ assert label("Gold hits record high") == ""
 # results: a data headline within ten minutes after a red-folder event also lands in red-folder
 cal = [cal_event("CPI y/y", "USD", "High", NOW)]
 fj = [(1, CPI, NOW + 20), (2, CPI, NOW + 3600), (3, "Dollar jumps after CPI", NOW + 30)]
-week = {"seen": ["old"]}
+week = old()
 sent = run(week, NOW + 300, cal, fj)
 red = [b["content"] for ch, b in sent if ch == "red-folder"]
 assert len(red) == 1 and red[0].count("•") == 1 and "x/1>" in red[0] and red[0].endswith("**above**"), sent
 assert list(week["results"]) == ["1"]  # remembered for Saturday
-assert not [1 for ch, _ in run({"seen": ["old"]}, NOW + 300, [], fj) if ch == "red-folder"]  # no event, no result
+assert not [1 for ch, _ in run(old(), NOW + 300, [], fj) if ch == "red-folder"]  # no event, no result
 
 # Saturday review: the week's results once, in calendar, then the list starts over
 SAT = int(datetime(2026, 12, 12, 7, 0, tzinfo=IST).timestamp())
@@ -155,13 +163,13 @@ assert feed.review_lines([])[-1] == "No results were captured this week."
 
 # final call: one message about five minutes before, only for events announced in an earlier run
 cal = [cal_event("Soon", "USD", "High", NOW + 2000), cal_event("Twin", "USD", "High", NOW + 2000)]
-state = {"seen": ["old"]}
+state = old()
 assert len([1 for ch, b in run(state, NOW, cal) if ch == "red-folder" and "embeds" in b]) == 2  # 33 minutes before
 assert not [1 for ch, _ in run(state, NOW + 1500, cal) if ch == "red-folder"]  # 8 minutes before: too early
 calls = [b for ch, b in run(state, NOW + 1700, cal) if ch == "red-folder"]  # 5 minutes before
 assert len(calls) == 1 and calls[0]["content"].count(f"<t:{NOW + 2000}:R>") == 2 and "Twin" in calls[0]["content"], calls
 assert not [1 for ch, _ in run(state, NOW + 1760, cal) if ch == "red-folder"]  # only once
-late = [b for ch, b in run({"seen": ["old"]}, NOW + 1700, cal) if ch == "red-folder"]
+late = [b for ch, b in run(old(), NOW + 1700, cal) if ch == "red-folder"]
 assert len(late) == 2 and all("embeds" in b for b in late), late  # first seen this late: the announcement is enough
 
 # a source that keeps failing is reported once, on the sixth run in a row; the count starts over when it works
@@ -171,7 +179,7 @@ def broken(url):
     return make_get([], [])(url)
 
 
-state, sent = {"seen": ["old"]}, []
+state, sent = old(), []
 for i in range(8):
     feed.run(state, NOW + i * 300, broken, lambda ch, body: sent.append((ch, body)))
 assert len(sent) == 1 and sent[0][0] == "calendar" and "financialjuice" in sent[0][1]["content"], sent
@@ -189,17 +197,18 @@ def fake_ask(question):
 
 notes = lambda sent: [(ch, b["content"]) for ch, b in sent if b.get("content", "").startswith("🤖")]
 cal = [cal_event("CPI y/y", "USD", "High", NOW)]
-state = {"seen": ["old"]}
+state = old()
 sent = run(state, NOW + 300, cal, [(1, CPI, NOW + 20), (2, "Dollar jumps after CPI", NOW + 30)], fake_ask)
 assert notes(sent) == notes(sent[-2:]) and [ch for ch, _ in notes(sent)] == ["calendar", "red-folder"], sent
 assert notes(sent)[0][1] == "🤖 **AI notes online**\nIt means X.\n-# AI note by test/model"
 assert notes(sent)[1][1].startswith("🤖 **What it means**\nIt means X.")
 assert "USD CPI y/y (forecast 1%, previous 2%)" in asked[1] and f"- {CPI} above" in asked[1], asked[1]
 assert not notes(run(state, NOW + 600, cal, [], fake_ask))  # no result, no note; the online check is not repeated
-assert state["recent"] == [[NOW + 20, CPI], [NOW + 30, "Dollar jumps after CPI"]]
-silent = notes(run({"seen": ["old"]}, NOW + 300, cal, [(1, CPI, NOW + 20)], lambda q: ("", "")))
+assert state["recent"] == [[NOW + 20, CPI, "https://x/1", "financialjuice"],
+                           [NOW + 30, "Dollar jumps after CPI", "https://x/2", "financialjuice"]]
+silent = notes(run(old(), NOW + 300, cal, [(1, CPI, NOW + 20)], lambda q: ("", "")))
 assert len(silent) == 1 and "no model answered" in silent[0][1], silent  # a note that fails is dropped, the check says so
-assert not notes(run({"seen": ["old"]}, NOW + 300, cal, [(1, CPI, NOW + 20)]))  # no key, no AI notes
+assert not notes(run(old(), NOW + 300, cal, [(1, CPI, NOW + 20)]))  # no key, no AI notes
 
 # morning brief: the last twelve hours of headlines and today's events go into the question
 del asked[:]
@@ -213,6 +222,71 @@ del asked[:]
 week_notes = notes(run(state, SAT, [], [], fake_ask))
 assert [text.split("\n")[0] for _, text in week_notes] == ["🤖 **Overnight brief**", "🤖 **The week in short**"], week_notes
 assert f"• {CPI} **above**" in asked[1] and state["recent"] == [] and "- none" in asked[0]
+
+# RSS 1.0, as the Bank of Canada and the RBA send it: namespaced items, ISO dates
+rdf = (b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" '
+       b'xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><items/></channel><item rdf:about="https://b/1">'
+       b"<title> Rate held </title><link>https://b/1</link><dc:date>2026-12-07T10:00:00+11:00</dc:date></item></rdf:RDF>")
+assert feed.parse_rss(rdf) == [{"id": "https://b/1", "title": "Rate held", "link": "https://b/1",
+                                "ts": int(datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc).timestamp())}]
+
+# a keyword-sorted feed other than FinancialJuice stays out of all-headlines, and falls back to analysis
+assert feed.channels_for("fxstreet", "Gold price slips as Fed decision looms") == ["gold", "central-banks"]
+assert feed.channels_for("fxstreet", "Week ahead: five things to watch") == ["analysis"]
+
+# each feed is read no more often than config says; a feed added later starts silently, with its label
+reads = []
+
+
+def counting(url):
+    reads.append(url)
+    if url == config.FEEDS["ecb"]:
+        return b"<rss><channel><item><title>Lane: Interview</title><link>https://e/1</link><guid>e1</guid></item></channel></rss>"
+    return make_get([], [])(url)
+
+
+state, sent = {"seen": ["old"], "known": [s for s in config.FEEDS if s != "ecb"]}, []
+for minute in range(6):
+    feed.run(state, NOW + minute * 60, counting, lambda ch, body: sent.append((ch, body)))
+assert reads.count(config.FEEDS["financialjuice"]) == 3 and reads.count(config.FEEDS["ecb"]) == 2, reads
+assert sent == [] and "e1" in state["seen"] and "ecb" in state["known"]  # the backlog of a new feed is not posted
+later = b"<rss><channel><item><title>Lagarde: Speech</title><link>https://e/2</link><guid>e2</guid></item></channel></rss>"
+sent = run(state, NOW + 600, extra={config.FEEDS["ecb"]: later})
+assert sent == [("central-banks", {"content": "• [ECB: Lagarde: Speech](<https://e/2>)", "flags": 4})], sent
+
+# no result headline five minutes after a red-folder event: Myfxbook's calendar is asked, same minute and country
+cell = lambda *values: "".join(f"&lt;td&gt; {v} &lt;/td&gt;" for v in values)
+myfx = lambda ts: (f"<rss><channel><item><title>Australia RBA Interest Rate Decision</title><pubDate>{formatdate(ts, usegmt=True)}</pubDate>"
+                   f"<description>&lt;table&gt;&lt;tr&gt;{cell('-5 min', '', '4.85%', '4.85%', '4.6%')}&lt;/tr&gt;&lt;/table&gt;</description></item>"
+                   f"<item><title>Japan Something</title><pubDate>{formatdate(ts, usegmt=True)}</pubDate>"
+                   f"<description>&lt;table&gt;&lt;tr&gt;{cell('', '', '1', '1', '2')}&lt;/tr&gt;&lt;/table&gt;</description></item>"
+                   f"<item><title>Australia Not Out Yet</title><pubDate>{formatdate(ts, usegmt=True)}</pubDate>"
+                   f"<description>&lt;table&gt;&lt;tr&gt;{cell('', '', '1', '1', '')}&lt;/tr&gt;&lt;/table&gt;</description></item></channel></rss>").encode()
+assert feed.parse_results(myfx(NOW)) == [
+    {"title": "Australia RBA Interest Rate Decision", "ts": NOW, "previous": "4.85%", "forecast": "4.85%", "actual": "4.6%"},
+    {"title": "Japan Something", "ts": NOW, "previous": "1", "forecast": "1", "actual": "2"}]
+cal = [cal_event("Cash Rate", "AUD", "High", NOW), cal_event("RBA Rate Statement", "AUD", "High", NOW)]
+state = old()
+assert not run(state, NOW + 240, cal, extra={config.RESULTS_URL: myfx(NOW)})  # four minutes after: still FinancialJuice's turn
+sent = run(state, NOW + 360, cal, extra={config.RESULTS_URL: myfx(NOW)})
+RBA = "Australia RBA Interest Rate Decision Actual 4.6% (Forecast 4.85%, Previous 4.85%)"
+assert sent == [("red-folder", {"content": f"• {RBA} **below**"})], sent
+assert [r["title"] for r in state["results"].values()] == [RBA]  # kept for Saturday, once for both events
+assert not run(state, NOW + 420, cal, extra={config.RESULTS_URL: myfx(NOW)})  # not asked or posted again
+state = old()
+run(state, NOW + 120, cal, [(1, "RBA Cash Rate Actual 4.6% (Forecast 4.85%, Previous 4.85%)", NOW + 5)])
+assert not [1 for ch, _ in run(state, NOW + 360, cal, extra={config.RESULTS_URL: myfx(NOW)}) if ch == "red-folder"]  # had one
+
+# Saturday's review ends with the positioning of large speculators, newest report first
+cot = lambda market, day, long, short: {"market_and_exchange_names": market, "report_date_as_yyyy_mm_dd": f"{day}T00:00:00.000",
+                                        "noncomm_positions_long_all": str(long), "noncomm_positions_short_all": str(short)}
+rows = [cot("EURO FX - CHICAGO MERCANTILE EXCHANGE", "2026-12-08", 237157, 332251), cot("GOLD - COMMODITY EXCHANGE INC.", "2026-12-08", 205002, 53764),
+        cot("EURO FX - CHICAGO MERCANTILE EXCHANGE", "2026-12-01", 233159, 356063), cot("EURO FX/BRITISH POUND XRATE", "2026-12-08", 9, 1)]
+assert feed.positioning_lines(rows)[2:] == ["• Euro: net short 95,094 contracts (a week earlier: net short 122,904)",
+                                            "• Gold: net long 151,238 contracts"]
+assert feed.positioning_lines([]) == [] and "Tue 08 Dec" in feed.positioning_lines(rows)[0]
+posts = [b.get("content", "") for ch, b in run(old(), SAT, extra={feed.CFTC: json.dumps(rows).encode()}) if ch == "calendar"]
+assert any(p.endswith("• Gold: net long 151,238 contracts") and "No results were captured" in p for p in posts), posts
 
 # the AI call: the first model that answers wins, a failing one is skipped
 calls = []

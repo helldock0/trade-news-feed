@@ -16,12 +16,43 @@ CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 
 FEEDS = {
     "financialjuice": "https://www.financialjuice.com/feed.ashx?xy=rss",
+    "fxstreet": "https://www.fxstreet.com/rss/news",  # answers a home line, refuses GitHub's servers
     "investinglive": "https://investinglive.com/feed/",
     "fed": "https://www.federalreserve.gov/feeds/press_all.xml",
+    "fed_speeches": "https://www.federalreserve.gov/feeds/speeches.xml",
+    "ecb": "https://www.ecb.europa.eu/rss/press.html",
+    "boe": "https://www.bankofengland.co.uk/rss/news",
+    "boc": "https://www.bankofcanada.ca/content_type/press-releases/feed/",
+    "rba": "https://www.rba.gov.au/rss/rss-cb-media-releases.xml",
 }
 
-# Where each non-FinancialJuice feed goes (FinancialJuice goes to all-headlines plus keyword channels).
-FEED_CHANNEL = {"investinglive": "analysis", "fed": "central-banks"}
+# Minutes between two reads of a feed; feeds not listed are read every 5 minutes (the calendar every hour).
+# FinancialJuice blocks an address that reads its feed twice within about a minute: never go below 2 there,
+# and let nothing else on the home line read that feed.
+FEED_EVERY = {"financialjuice": 2}
+
+# Feeds that always go to one channel. A feed not listed here is sorted by KEYWORDS below: FinancialJuice also
+# goes to all-headlines every time, any other such feed goes to analysis when no keyword matches.
+FEED_CHANNEL = {"investinglive": "analysis", "fed": "central-banks", "fed_speeches": "central-banks",
+                "ecb": "central-banks", "boe": "central-banks", "boc": "central-banks", "rba": "central-banks"}
+
+# Put in front of a feed's headlines, for feeds whose headlines do not say who is speaking.
+FEED_LABEL = {"fed_speeches": "Fed speech", "ecb": "ECB", "boe": "BoE", "boc": "BoC", "rba": "RBA"}
+
+# A red-folder result normally comes from a FinancialJuice headline. When there is none five minutes after the
+# event, this calendar is asked for the same minute and country. currency -> how its country names start there.
+RESULTS_URL = "https://www.myfxbook.com/rss/forex-economic-calendar-events"
+RESULTS_COUNTRY = {
+    "USD": ["United States"], "EUR": ["Euro Area", "Germany", "France", "Italy", "Spain"], "GBP": ["United Kingdom"],
+    "JPY": ["Japan"], "AUD": ["Australia"], "CAD": ["Canada"], "CHF": ["Switzerland"], "NZD": ["New Zealand"],
+}
+
+# Saturday's review ends with how large speculators are positioned in these futures (the CFTC's weekly report).
+# name shown -> how the market's name starts in the report
+POSITIONING = {
+    "Euro": "EURO FX - ", "Pound": "BRITISH POUND", "Yen": "JAPANESE YEN - ", "Dollar index": "USD INDEX",
+    "Gold": "GOLD - ", "S&P 500": "E-MINI S&P 500 -", "Nasdaq 100": "NASDAQ MINI",
+}
 
 # A FinancialJuice headline lands in every channel here whose keywords match (whole words, any case).
 KEYWORDS = {
