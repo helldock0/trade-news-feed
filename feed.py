@@ -289,11 +289,14 @@ def session_question(name, about, recent, events, now):
             "theme that matters most for it in this session. If no headline bears on it, say that in one line instead.")
 
 
-def must_read_question(heads):
+def must_read_question(heads, picked):
     return ("New headlines, oldest first:\n" + "\n".join(f"- {t}" for t in heads)
             + f"\n\nThe reader's rule for what is a must-read:\n{config.MUST_READ}\n\n"
-              "Pick at most three headlines that meet the rule, and only one of several that tell the same story. "
-              "For each: the headline word for word, then one sentence on why it matters. "
+            + ("Your last picks, already sent to the reader:\n" + "\n".join(f"- {p}" for p in picked) + "\n\n" if picked else "")
+            + "Pick at most three of the new headlines that meet the rule. Most headlines do not. Leave out a story you "
+              "already sent unless the new headline changes it, and take only one of several that say the same. "
+              "For each pick: the headline word for word, then two short sentences: what it means in plain words, and "
+              "what it usually means for the US dollar, gold or US stock indices. "
               "If none meets the rule, answer with the single word NONE.")
 
 
@@ -556,8 +559,9 @@ def run(state, now, get, post, ask=None):
     if config.MUST_READ.strip():  # the picker reads every new FinancialJuice line but the routine ones
         picks = pending.setdefault("must-read", [])
         picks.extend(it["title"] for it in by_channel.get("all-headlines", []) if not matches(config.ROUTINE, it["title"]))
-        if picks and now - noted.get("must-read", 0) >= config.MUST_READ_EVERY * 60:
-            jobs.append(("must-read", "Must read", must_read_question(pending.pop("must-read")[-60:]), ""))
+        if picks and now - noted.get("must-read", 0) >= config.MUST_READ_EVERY * 60 - 20:  # the slack of the feed reads
+            jobs.append(("must-read", "Must read",
+                         must_read_question(pending.pop("must-read")[-60:], state.get("picked", [])), ""))
             noted["must-read"] = now
 
     briefed = state.setdefault("session_briefed", {})  # note in config.BRIEFS -> the day it was last written
@@ -573,6 +577,8 @@ def run(state, now, get, post, ask=None):
                 continue
             if text:
                 post(channel, {"content": f"🤖 **{heading}**\n{text}\n-# AI note by {model}"})
+                if channel == "must-read":  # the last few picks go into the next question, so a story is not sent twice
+                    state["picked"] = (state.get("picked", []) + [" ".join(text.split())[:300]])[-6:]
             elif if_silent:
                 post(channel, {"content": f"🤖 {if_silent}"})
 

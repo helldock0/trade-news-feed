@@ -286,15 +286,17 @@ assert not notes(run(state, LONDON + 60, [], [], fake_ask))  # once a day
 
 # must-read: off without a rule (as everywhere above); with one, a pick at most every ten minutes from the new
 # lines, routine ones left out; nothing is posted when the model finds none
-config.MUST_READ = "Anything that moves gold."
+config.MUST_READ, config.MUST_READ_EVERY = "Anything that moves gold.", 10
 state = {**old(), "ai": config.AI_MODELS}
 picks = notes(run(state, NOW, [], [(1, "Gold rallies", NOW - 30), (2, "Tuesday FX Options Expiries", NOW - 20)], fake_ask))
 assert [(ch, text.split("\n")[0]) for ch, text in picks] == [("must-read", "🤖 **Must read**")], picks
 assert "- Gold rallies" in asked[-1] and "Expiries" not in asked[-1] and "Anything that moves gold." in asked[-1]
+assert "Your last picks" not in asked[-1] and state["picked"] == ["It means X."]
 assert not notes(run(state, NOW + 300, [], [(3, "Gold slips", NOW + 290)], fake_ask))  # five minutes on: it waits
 del asked[:]
 assert not notes(run(state, NOW + 600, [], [], lambda q: asked.append(q) or ("NONE.", "test/model")))
 assert len(asked) == 1 and "- Gold slips" in asked[0]  # asked, and nothing met the rule
+assert "already sent to the reader:\n- It means X." in asked[0] and state["picked"] == ["It means X."]  # it is told its last picks
 config.MUST_READ = ""
 
 # RSS 1.0: namespaced items, ISO dates

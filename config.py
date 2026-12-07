@@ -187,11 +187,21 @@ BRIEF_CHANNELS = {
     "indices": "US stock indices (Nasdaq, S&P 500, Dow)",
 }
 
-# The must-read picker: every MUST_READ_EVERY minutes one AI call reads the new headlines and posts the few that
-# meet the rule below in #must-read, with a sentence on why. Nothing is posted when none meets it.
-MUST_READ_EVERY = 10
-# TODO(human): the rule, in plain English, one to three sentences. While it is empty the picker is switched off.
-MUST_READ = ""
+# The must-read picker: one AI call reads the new headlines and posts the few that meet the rule below in
+# #must-read, each with a short explanation. Nothing is posted when none meets it.
+# Minutes between two calls. 2 is as fast as it gets: FinancialJuice is read every 2 minutes. A larger number
+# costs less (10 is about half the calls) and makes a pick arrive that much later.
+MUST_READ_EVERY = 2
+# The rule, in plain English. Change it when the picks are too many or too few. Empty ("") switches the picker off.
+MUST_READ = (
+    "The reader trades forex majors, gold and US stock indices (Nasdaq, S&P 500, Dow). A must-read is news that can "
+    "move one of those markets today: a clear surprise in a major economic number; a central bank changing its rate "
+    "path or clearly hinting at it; war, shipping, sanctions or tariff news that changes the picture; a real step in "
+    "a US budget, shutdown or tax fight; and news that changes the outlook for one of the giant companies that steer "
+    "the indices (Nvidia, Apple, Microsoft, Amazon, Alphabet, Meta, Tesla): results, guidance, a ban, a very large "
+    "deal, an investigation. Not a must-read: numbers that came in as expected, speakers repeating what is known, "
+    "one more line on a story that is already running, routine company news, analyst ratings, and LIVE or WATCH notices."
+)
 
 # AI notes: an explanation after each red-folder result, a morning brief, a few lines on the week, and AI_CHANNELS.
 # Each entry is [provider, model]. They are tried in order and the first that answers wins. An entry whose
