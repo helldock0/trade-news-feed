@@ -323,6 +323,7 @@ def make_ask(keys):
                 print(f"AI {model} failed: {e}", file=sys.stderr)
                 text = ""
             if text:
+                print(f"AI: {model} answered")  # in the log, so it is clear which model is doing the work
                 return text[:1700], model  # a Discord message holds 2000 characters
         return "", ""
     return ask

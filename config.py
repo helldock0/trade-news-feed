@@ -122,9 +122,9 @@ NOTES = {
 # On OpenRouter, models ending in ":free" allow 50 requests a day (1,000 once the account has ever bought
 # $10 of credits), and a paid model only answers if the account has credits.
 AI_MODELS = [
-    ["deepseek", "deepseek-flash"],
+    ["openrouter", "deepseek/deepseek-v4.1-flash-1017"],
     ["openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    ["openrouter", "anthropic/claude-haiku-5.5"],
+    ["deepseek", "deepseek-flash"],  # the same DeepSeek model through DeepSeek's own door, for when OpenRouter is down
 ]
 
 # provider -> where the question is sent, and what else the request must carry.
@@ -133,8 +133,9 @@ AI_PROVIDERS = {
     # DeepSeek thinks before it answers unless told not to, and bills that thinking as output. These notes are
     # short, so it is off. For more careful notes at a higher price: {"reasoning_effort": "low"} or "high".
     "deepseek": {"url": "https://api.deepseek.com/chat/completions", "extra": {"thinking": {"type": "disabled"}}},
-    # room for a model that thinks first
-    "openrouter": {"url": "https://openrouter.ai/api/v1/chat/completions", "extra": {"max_completion_tokens": 2000}},
+    # A little thinking, and never more than 2000 tokens out: at $0.20 a million that caps a note at $0.0004.
+    "openrouter": {"url": "https://openrouter.ai/api/v1/chat/completions",
+                   "extra": {"max_completion_tokens": 2000, "reasoning": {"effort": "low"}}},
 }
 
 # Who the notes are for and how they must sound. Every AI note is written under these rules.
