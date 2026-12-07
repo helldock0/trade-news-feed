@@ -126,10 +126,7 @@ def fetch(url):
 class Discord:
     def __init__(self, token):
         self.token = token
-        guilds = self.call("GET", "/users/@me/guilds")
-        if len(guilds) != 1:
-            sys.exit(f"The bot must be in exactly one server, but it is in {len(guilds)}.")
-        self.guild = guilds[0]["id"]
+        self.guild = config.GUILD_ID
         existing = self.call("GET", f"/guilds/{self.guild}/channels")
         self.ids = {}
         for cat, names in config.CHANNELS.items():

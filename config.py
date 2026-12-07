@@ -1,5 +1,9 @@
 # Edit this file to change channels, feeds, keywords or what counts as a red-folder alert.
 
+# The Discord server to post in. It is the first number in the server's web address:
+# discord.com/channels/<this number>/...
+GUILD_ID = "1579468168232050740"
+
 # category name -> text channels created inside it
 CHANNELS = {
     "CALENDAR": ["calendar", "red-folder"],
