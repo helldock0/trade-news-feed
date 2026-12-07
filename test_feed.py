@@ -165,7 +165,7 @@ assert feed.review_lines([])[-1] == "No results were captured this week."
 cal = [cal_event("Soon", "USD", "High", NOW + 2000), cal_event("Twin", "USD", "High", NOW + 2000)]
 state = old()
 assert len([1 for ch, b in run(state, NOW, cal) if ch == "red-folder" and "embeds" in b]) == 2  # 33 minutes before
-assert not [1 for ch, _ in run(state, NOW + 1500, cal) if ch == "red-folder"]  # 8 minutes before: too early
+assert not [1 for ch, _ in run(state, NOW + 1640, cal) if ch == "red-folder"]  # 6 minutes before: too early
 calls = [b for ch, b in run(state, NOW + 1700, cal) if ch == "red-folder"]  # 5 minutes before
 assert len(calls) == 1 and calls[0]["content"].count(f"<t:{NOW + 2000}:R>") == 2 and "Twin" in calls[0]["content"], calls
 assert not [1 for ch, _ in run(state, NOW + 1760, cal) if ch == "red-folder"]  # only once

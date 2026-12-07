@@ -402,9 +402,10 @@ def run(state, now, get, post, ask=None):
     for e in due:
         post("red-folder", {"embeds": [alert_embed(e)]})
         alerted.append(ev_key(e))
-    # Final call on the run about five minutes before (seven leaves room for a late start), as one message.
+    # Final call on the first run inside the last five and a half minutes, as one message: five minutes before
+    # when the feed runs every minute, and the half minute lets a five-minute rhythm that starts late still catch it.
     # Not for an event announced in this same run: that alert already says how soon it is.
-    soon = [e for e in alerts_due(events, alerted, now, 7 * 60, "soon|") if e not in due]
+    soon = [e for e in alerts_due(events, alerted, now, 5 * 60 + 30, "soon|") if e not in due]
     if soon:
         post("red-folder", {"content": "\n".join(f"⏰ <t:{e['ts']}:R> **{e['country']} {e['title']}**" for e in soon)})
         alerted.extend("soon|" + ev_key(e) for e in soon)
