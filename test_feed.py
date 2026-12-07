@@ -48,9 +48,9 @@ def make_get(calendar, fj_items):
     return get
 
 
-def run(state, now, calendar=(), fj=()):
+def run(state, now, calendar=(), fj=(), ask=None):
     sent = []
-    feed.run(state, now, make_get(list(calendar), list(fj)), lambda ch, body: sent.append((ch, body)))
+    feed.run(state, now, make_get(list(calendar), list(fj)), lambda ch, body: sent.append((ch, body)), ask)
     return sent
 
 
@@ -177,5 +177,70 @@ for i in range(8):
 assert len(sent) == 1 and sent[0][0] == "calendar" and "financialjuice" in sent[0][1]["content"], sent
 run(state, NOW + 2700)
 assert "financialjuice" not in state["fails"]
+
+# AI notes: written last, one per job, signed with the model; a first run with AI proves it works
+asked = []
+
+
+def fake_ask(question):
+    asked.append(question)
+    return "It means X.", "test/model"
+
+
+notes = lambda sent: [(ch, b["content"]) for ch, b in sent if b.get("content", "").startswith("🤖")]
+cal = [cal_event("CPI y/y", "USD", "High", NOW)]
+state = {"seen": ["old"]}
+sent = run(state, NOW + 300, cal, [(1, CPI, NOW + 20), (2, "Dollar jumps after CPI", NOW + 30)], fake_ask)
+assert notes(sent) == notes(sent[-2:]) and [ch for ch, _ in notes(sent)] == ["calendar", "red-folder"], sent
+assert notes(sent)[0][1] == "🤖 **AI notes online**\nIt means X.\n-# AI note by test/model"
+assert notes(sent)[1][1].startswith("🤖 **What it means**\nIt means X.")
+assert "USD CPI y/y (forecast 1%, previous 2%)" in asked[1] and f"- {CPI} above" in asked[1], asked[1]
+assert not notes(run(state, NOW + 600, cal, [], fake_ask))  # no result, no note; the online check is not repeated
+assert state["recent"] == [[NOW + 20, CPI], [NOW + 30, "Dollar jumps after CPI"]]
+silent = notes(run({"seen": ["old"]}, NOW + 300, cal, [(1, CPI, NOW + 20)], lambda q: ("", "")))
+assert len(silent) == 1 and "no model answered" in silent[0][1], silent  # a note that fails is dropped, the check says so
+assert not notes(run({"seen": ["old"]}, NOW + 300, cal, [(1, CPI, NOW + 20)]))  # no key, no AI notes
+
+# morning brief: the last twelve hours of headlines and today's events go into the question
+del asked[:]
+cal = [cal_event("Retail Sales m/m", "USD", "High", SEVEN + 3600)]
+brief = notes(run(state, SEVEN, cal, [], fake_ask))
+assert [(ch, text.split("\n")[0]) for ch, text in brief] == [("calendar", "🤖 **Overnight brief**")], brief
+assert "- Dollar jumps after CPI" in asked[0] and "- 08:00 USD Retail Sales m/m (High impact)" in asked[0], asked[0]
+
+# Saturday: a few lines on the week when there were results; headlines older than a day are dropped
+del asked[:]
+week_notes = notes(run(state, SAT, [], [], fake_ask))
+assert [text.split("\n")[0] for _, text in week_notes] == ["🤖 **Overnight brief**", "🤖 **The week in short**"], week_notes
+assert f"• {CPI} **above**" in asked[1] and state["recent"] == [] and "- none" in asked[0]
+
+# the AI call: the first model that answers wins, a failing one is skipped
+calls = []
+
+
+class FakeReply:
+    def __init__(self, body):
+        self.read = lambda: json.dumps(body).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def fake_urlopen(req, timeout=None):
+    body = json.loads(req.data)
+    calls.append(body["model"])
+    assert req.get_header("Authorization") == "Bearer k" and body["messages"][0]["content"] == config.AI_STYLE
+    if body["model"] == "a:free":
+        raise OSError("HTTP Error 429: Too Many Requests")
+    return FakeReply({"choices": [{"message": {"content": " fine " if body["model"] == "b" else None}}]})
+
+
+feed.urllib.request.urlopen, config.AI_MODELS = fake_urlopen, ["a:free", "b"]
+assert feed.make_ask("k")("why?") == ("fine", "b") and calls == ["a:free", "b"]
+config.AI_MODELS = ["a:free", "c"]
+assert feed.make_ask("k")("why?") == ("", "")  # one fails, one answers with nothing
 
 print("all tests passed")

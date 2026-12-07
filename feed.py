@@ -15,6 +15,7 @@ import config
 
 IST = timezone(timedelta(hours=5, minutes=30))
 API = "https://discord.com/api/v10"
+OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
 BOT_UA = "DiscordBot (https://github.com/helldock0/trade-news-feed, 1.0)"
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 FLAGS = {"USD": "🇺🇸", "EUR": "🇪🇺", "GBP": "🇬🇧", "JPY": "🇯🇵", "AUD": "🇦🇺",
@@ -85,8 +86,11 @@ NUMBER = re.compile(r"(-?[\d,]*\.?\d+)(.*)")  # the number, then its unit
 def is_result(it, events):
     """A data-release headline published within ten minutes after a red-folder event."""
     # shortcut: matched by time only, so same-minute data from another country rides along, add a country check if it gets noisy
-    return bool(RESULT.search(it["title"])) and any(
-        config.should_alert(e) and -60 <= it["ts"] - e["ts"] <= 600 for e in events)
+    return bool(RESULT.search(it["title"])) and any(config.should_alert(e) and follows(it, e) for e in events)
+
+
+def follows(it, e):
+    return -60 <= it["ts"] - e["ts"] <= 600
 
 
 def result_note(title):
@@ -121,12 +125,16 @@ def event_line(e):
     return f"{DOTS[e['impact']]} **{text}**" if e["impact"] == "High" else f"{DOTS[e['impact']]} {text}"
 
 
-def daily_embed(events, now):
+def todays_events(events, now):
     day = datetime.fromtimestamp(now, IST).date()
-    todays = sorted((e for e in events if e["impact"] in DOTS
-                     and datetime.fromtimestamp(e["ts"], IST).date() == day), key=lambda e: e["ts"])
-    text = "\n".join(event_line(e) for e in todays) or "No medium or high impact events today."
-    return {"color": 0x3498DB, "title": f"Today's calendar ({day:%a %d %b})", "description": text[:4000]}
+    return sorted((e for e in events if e["impact"] in DOTS
+                   and datetime.fromtimestamp(e["ts"], IST).date() == day), key=lambda e: e["ts"])
+
+
+def daily_embed(events, now):
+    text = "\n".join(event_line(e) for e in todays_events(events, now)) or "No medium or high impact events today."
+    return {"color": 0x3498DB, "title": f"Today's calendar ({datetime.fromtimestamp(now, IST):%a %d %b})",
+            "description": text[:4000]}
 
 
 def weekly_embed(events):
@@ -152,6 +160,28 @@ def review_lines(results):
         note = result_note(r["title"])
         lines.append(f"• {r['title']}" + (f" **{note}**" if note else ""))
     return lines if last else lines + ["No results were captured this week."]
+
+
+# ---------- questions for the AI notes ----------
+
+def results_question(events, results):
+    near = [e for e in events if config.should_alert(e) and any(follows(r, e) for r in results)]
+    return ("These numbers were just released.\nScheduled events:\n"
+            + "\n".join(f"- {e['country']} {e['title']} (forecast {e['forecast'] or '-'}, previous {e['previous'] or '-'})"
+                        for e in near)
+            + "\nResults:\n" + "\n".join(f"- {r['title']} {result_note(r['title'])}".rstrip() for r in results)
+            + "\n\nIn at most three short sentences: what the numbers say, and what that usually means "
+              "for the US dollar, gold and US stock indices.")
+
+
+def brief_question(recent, events, now):
+    heads = "\n".join(f"- {title}" for ts, title in recent if now - ts < 12 * 3600)
+    today = "\n".join(f"- {datetime.fromtimestamp(e['ts'], IST):%H:%M} {e['country']} {e['title']} ({e['impact']} impact)"
+                      for e in todays_events(events, now))
+    return (f"Headlines from the last 12 hours, oldest first:\n{heads or '- none'}\n\n"
+            f"Today's scheduled events, India time:\n{today or '- none'}\n\n"
+            "Write the overnight brief: at most five one-line bullets, most important first. Then one line "
+            "starting with 'Today:' that names the one or two scheduled events that matter most, and why.")
 
 
 # ---------- network ----------
@@ -207,13 +237,34 @@ def dry_post(channel, body):
     print(json.dumps(body, ensure_ascii=False, indent=1))
 
 
+def make_ask(key):
+    def ask(question):
+        """(answer, model) from the first model in config.AI_MODELS that gives one, ("", "") when none does."""
+        for model in config.AI_MODELS:
+            body = {"model": model, "max_completion_tokens": 2000,  # room for a reasoning model to think first
+                    "messages": [{"role": "system", "content": config.AI_STYLE}, {"role": "user", "content": question}]}
+            req = urllib.request.Request(OPENROUTER, data=json.dumps(body).encode(),
+                                         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=45) as r:
+                    text = (json.loads(r.read())["choices"][0]["message"]["content"] or "").strip()
+            except Exception as e:  # rate limit, model withdrawn, no credits, odd reply: the next model gets a try
+                print(f"AI {model} failed: {e}", file=sys.stderr)
+                text = ""
+            if text:
+                return text[:1700], model  # a Discord message holds 2000 characters
+        return "", ""
+    return ask
+
+
 # ---------- one run ----------
 
-def run(state, now, get, post):
+def run(state, now, get, post, ask=None):
     first = not state.get("seen")
     fails = state.setdefault("fails", {})  # source -> runs in a row it has failed
     results = state.setdefault("results", {})  # headline id -> this week's red-folder results, for Saturday's review
     warnings = []
+    jobs = []  # AI notes: (channel, heading, question, what to post if no model answers). Written last, so they delay nothing.
 
     def failed(name, e):
         print(f"{name} failed: {e}", file=sys.stderr)
@@ -251,6 +302,11 @@ def run(state, now, get, post):
         post("calendar", {"content": "Feed online."})
         return
 
+    if ask and state.get("ai") != config.AI_MODELS:  # AI just switched on, or the model list changed: show it works
+        state["ai"] = list(config.AI_MODELS)
+        jobs.append(("calendar", "AI notes online", "Say in one short sentence that you are ready to explain market news.",
+                     "AI notes are switched on, but no model answered. The run log on GitHub says why."))
+
     alerted = state.setdefault("alerted", [])
     due = alerts_due(events, alerted, now)
     for e in due:
@@ -269,21 +325,31 @@ def run(state, now, get, post):
         if state.get("briefed") != ist.date().isoformat():
             post("calendar", {"embeds": [daily_embed(events, now)]})
             state["briefed"] = ist.date().isoformat()
+            jobs.append(("calendar", "Overnight brief", brief_question(state.get("recent", []), events, now), ""))
         week = ist.strftime("%G-W%V")
         if ist.weekday() == 0 and state.get("weekly") != week:
             post("calendar", {"embeds": [weekly_embed(events)]})
             state["weekly"] = week
         if ist.weekday() == 5 and state.get("reviewed") != week:
-            for text in split_messages(review_lines(results.values())):
+            lines = review_lines(results.values())
+            for text in split_messages(lines):
                 post("calendar", {"content": text})
+            if results:
+                jobs.append(("calendar", "The week in short", "This week's red-folder results, by day:\n" + "\n".join(lines[1:])
+                             + "\n\nIn at most five short sentences: the theme of the week, and which numbers surprised.", ""))
             state["reviewed"] = week
             results.clear()
 
     seen = state["seen"]
     seen_set = set(seen)
     fresh = sorted({it["id"]: it for it in items if it["id"] not in seen_set}.values(), key=lambda it: it["ts"])
+    new_results = [it for it in fresh if "red-folder" in it["channels"]]
     # keyed by id: a headline that is posted again after a failed run still counts once
-    results.update({it["id"]: {"title": it["title"], "ts": it["ts"]} for it in fresh if "red-folder" in it["channels"]})
+    results.update({it["id"]: {"title": it["title"], "ts": it["ts"]} for it in new_results})
+    if new_results:
+        jobs.append(("red-folder", "What it means", results_question(events, new_results), ""))
+    recent = state.get("recent", []) + [[it["ts"], it["title"]] for it in fresh]
+    state["recent"] = [r for r in recent if now - r[0] < 86400][-400:]  # the last day's headlines, for the morning brief
     by_channel = {}
     for it in fresh:
         for ch in it["channels"]:
@@ -304,6 +370,14 @@ def run(state, now, get, post):
                 seen.append(it["id"])
     del seen[:-3000]
 
+    if ask:
+        for channel, heading, question, if_silent in jobs:
+            text, model = ask(question)
+            if text:
+                post(channel, {"content": f"🤖 **{heading}**\n{text}\n-# AI note by {model}"})
+            elif if_silent:
+                post(channel, {"content": f"🤖 {if_silent}"})
+
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
@@ -319,8 +393,9 @@ def main():
     except (OSError, ValueError):
         state = {}
     post = dry_post if dry else Discord(token).post
+    key = os.environ.get("OPENROUTER_API_KEY")
     try:
-        run(state, int(time.time()), fetch, post)
+        run(state, int(time.time()), fetch, post, make_ask(key) if key and config.AI_MODELS else None)
     finally:
         if not dry:
             with open("state.json", "w", encoding="utf-8") as f:

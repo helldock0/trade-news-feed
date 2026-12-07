@@ -11,5 +11,8 @@ Every 5 minutes this repo reads an economic calendar and a few news feeds, then 
 3. Save the token as a secret. Run this in a terminal and paste the token when asked:
    `gh secret set DISCORD_BOT_TOKEN --repo helldock0/trade-news-feed`
 4. On GitHub, open the Actions tab, pick "feed" and press Run workflow.
+5. Optional, for AI notes: make an API key in your OpenRouter account (openrouter.ai) and save it the same way:
+   `gh secret set OPENROUTER_API_KEY --repo helldock0/trade-news-feed`
+   Without it the feed runs as before, with no AI notes. The models are listed in `config.py`.
 
 To change channels, keywords or which events get an alert, edit `config.py`.
