@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import config
 
@@ -94,10 +95,21 @@ def matches(groups, title):
             if any(re.search(rf"(?<!\w){re.escape(k)}(?!\w)", title, re.I) for k in kws)]
 
 
+TICKER = re.compile(r"\$[A-Z]{1,5}(?![\w.])")  # FinancialJuice's share tag: "$NVDA", not "$58 billion"
+
+
 def channels_for(src, title):
     if src in config.FEED_CHANNEL:
         return [config.FEED_CHANNEL[src]]
-    hits = matches(config.ROUTINE, title) or matches(config.KEYWORDS, title)  # a routine headline skips the topic channels
+    hits = matches(config.ROUTINE, title)  # a routine headline skips the topic channels
+    if not hits:
+        hits = matches(config.KEYWORDS, title)
+        if not {"fed", "central-banks"} & set(hits) and matches({"": config.RATE_WORDS}, title):
+            hits.append("central-banks")  # rate talk that names no bank
+        if TICKER.search(title):
+            hits.append("stocks")
+        if RESULT.search(title):
+            hits.append("econ-data")
     return ["all-headlines"] + hits if src == "financialjuice" else hits or ["analysis"]
 
 
@@ -248,9 +260,41 @@ def brief_question(recent, events, now):
 
 
 def topic_question(channel, heads):
-    return (f"New headlines in the {channel} channel, oldest first:\n" + "\n".join(f"- {t}" for t in heads)
-            + "\n\nIn at most three short sentences: what is going on, and what it usually means "
-              "for the US dollar, gold and US stock indices.")
+    return (f"New headlines in the {channel} channel, oldest first:\n" + "\n".join(f"- {t}" for t in heads) + "\n\n"
+            + config.AI_ASKS.get(channel, "In at most three short sentences: what is going on, and what it usually means "
+                                          "for the US dollar, gold and US stock indices."))
+
+
+def briefs_due(now, done):
+    """(name, date) for each note in config.BRIEFS whose time was reached within the last hour, on a weekday of
+    that market's own clock, and that `done` (name -> date of its last note) does not show for that day."""
+    due = []
+    for name, (zone, at) in config.BRIEFS.items():
+        there = datetime.fromtimestamp(now, ZoneInfo(zone))
+        late = there.hour * 60 + there.minute - int(at[:2]) * 60 - int(at[3:])
+        # only within the hour: a feed that comes back in the evening must not post the morning's note
+        if there.weekday() < 5 and 0 <= late < 60 and done.get(name) != there.date().isoformat():
+            due.append((name, there.date().isoformat()))
+    return due
+
+
+def session_question(name, about, recent, events, now):
+    heads = "\n".join(f"- {title}" for ts, title, *_ in recent if now - ts < 8 * 3600)
+    ahead = "\n".join(f"- {datetime.fromtimestamp(e['ts'], IST):%H:%M} {e['country']} {e['title']} ({e['impact']} impact)"
+                      for e in sorted(events, key=lambda e: e["ts"]) if e["impact"] in DOTS and 0 < e["ts"] - now <= 8 * 3600)
+    return (f"Headlines from the last 8 hours, oldest first:\n{heads or '- none'}\n\n"
+            f"Scheduled events in the next 8 hours, India time:\n{ahead or '- none'}\n\n"
+            f"It is shortly before the {name}. About {about} only: at most three one-line bullets on what is driving it "
+            "right now, most important first. Then one line starting with 'Watch:' that names the scheduled event or "
+            "theme that matters most for it in this session. If no headline bears on it, say that in one line instead.")
+
+
+def must_read_question(heads):
+    return ("New headlines, oldest first:\n" + "\n".join(f"- {t}" for t in heads)
+            + f"\n\nThe reader's rule for what is a must-read:\n{config.MUST_READ}\n\n"
+              "Pick at most three headlines that meet the rule, and only one of several that tell the same story. "
+              "For each: the headline word for word, then one sentence on why it matters. "
+              "If none meets the rule, answer with the single word NONE.")
 
 
 # ---------- network ----------
@@ -503,14 +547,30 @@ def run(state, now, get, post, ask=None):
     pending = state.setdefault("ai_pending", {})  # channel -> headlines waiting for its next AI note
     noted = state.setdefault("ai_noted", {})  # channel -> when its last AI note was asked for
     for ch, every in config.AI_CHANNELS.items():
-        pending.setdefault(ch, []).extend(it["title"] for it in by_channel.get(ch, []))
+        # a red-folder result has its note in red-folder already
+        pending.setdefault(ch, []).extend(it["title"] for it in by_channel.get(ch, []) if "red-folder" not in it["channels"])
         if pending[ch] and now - noted.get(ch, 0) >= every * 60:
             jobs.append((ch, "What it means", topic_question(ch, pending.pop(ch)[-30:]), ""))
             noted[ch] = now
 
+    if config.MUST_READ.strip():  # the picker reads every new FinancialJuice line but the routine ones
+        picks = pending.setdefault("must-read", [])
+        picks.extend(it["title"] for it in by_channel.get("all-headlines", []) if not matches(config.ROUTINE, it["title"]))
+        if picks and now - noted.get("must-read", 0) >= config.MUST_READ_EVERY * 60:
+            jobs.append(("must-read", "Must read", must_read_question(pending.pop("must-read")[-60:]), ""))
+            noted["must-read"] = now
+
+    briefed = state.setdefault("session_briefed", {})  # note in config.BRIEFS -> the day it was last written
+    for name, day in briefs_due(now, briefed):
+        briefed[name] = day
+        for ch, about in config.BRIEF_CHANNELS.items():
+            jobs.append((ch, name, session_question(name, about, state["recent"], events, now), ""))
+
     if ask:
         for channel, heading, question, if_silent in jobs:
             text, model = ask(question)
+            if text.strip(" .").upper() == "NONE":  # the must-read picker found nothing worth a post
+                continue
             if text:
                 post(channel, {"content": f"🤖 **{heading}**\n{text}\n-# AI note by {model}"})
             elif if_silent:

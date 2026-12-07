@@ -22,6 +22,7 @@ assert note("Bank Holiday") == ""
 # ... and pin fixed rules for the rest, so tuning config.py never breaks the feed's own tests
 config.should_alert = lambda e: e["impact"] == "High"
 config.surprise = lambda actual, forecast: "above" if actual > forecast else "below" if actual < forecast else "in line"
+config.MUST_READ = ""  # their rule as well: off here, and set where the picker is tested
 
 IST = feed.IST
 NOW = int(datetime(2026, 12, 7, 3, 0, tzinfo=IST).timestamp())  # Monday 03:00 IST, before the 06:00 briefing
@@ -66,22 +67,37 @@ def old():
 assert feed.channels_for("financialjuice", "Gold hits record high") == ["all-headlines", "gold"]
 assert "gold" not in feed.channels_for("financialjuice", "Goldman Sachs upgrades Apple")
 assert feed.channels_for("financialjuice", "Goldman Sachs upgrades Apple") == ["all-headlines"]
-assert "central-banks" in feed.channels_for("financialjuice", "Fed's Powell says rates on hold")
-assert "central-banks" not in feed.channels_for("financialjuice", "FedEx shares jump")
+assert feed.channels_for("financialjuice", "FedEx shares jump") == ["all-headlines"]
 assert feed.channels_for("investinglive", "anything") == ["analysis"]
-assert feed.channels_for("fed", "anything") == ["central-banks"]
+assert feed.channels_for("fed", "anything") == ["fed"]
+# the Fed has its own channel; rate talk goes to central-banks only when no bank is named
+assert feed.channels_for("financialjuice", "Fed's Powell says rates on hold") == ["all-headlines", "fed"]
+assert feed.channels_for("financialjuice", "Fed's Waller: A rate cut is likely") == ["all-headlines", "fed"]
+assert feed.channels_for("financialjuice", "ECB's Boone: Price stability will be my top priority.") == ["all-headlines", "central-banks"]
+assert feed.channels_for("financialjuice", "Markets price a rate cut in March") == ["all-headlines", "central-banks"]
 # routine headlines get their own channel and skip the topic channels (real headlines of 2026-12-07)
 assert feed.channels_for("financialjuice", "Tuesday FX Options Expiries") == ["all-headlines", "fx-options"]
 assert feed.channels_for("financialjuice", "US Treasury Latest Biweekly Purchases") == ["all-headlines", "bond-auctions"]
 assert feed.channels_for("financialjuice", "US 10-Year Note Auction High Yield Actual 4.175%") == ["all-headlines", "bond-auctions"]
-# oil settles go to energy, not indices; stock futures still go to indices
-assert feed.channels_for("financialjuice", "NYMEX WTI crude Jan. futures settle at $81.59 a barrel") == ["all-headlines", "energy"]
-assert feed.channels_for("financialjuice", "NYMEX Nat Gas Jan. futures settle at $3.4770/MMBtu") == ["all-headlines", "energy"]
+assert feed.channels_for("financialjuice", "US 3-Year Note High Yield Actual 4.819% (Forecast -, Previous 4.627%)") == ["all-headlines", "bond-auctions"]
+assert feed.channels_for("financialjuice", "Fed bids for 3-Month bills total $7.3 bln") == ["all-headlines", "bond-auctions"]
+# closing prices are routine too; other oil news goes to energy, not indices; stock futures still go to indices
+assert feed.channels_for("financialjuice", "NYMEX WTI crude Jan. futures settle at $81.59 a barrel") == ["all-headlines", "settlements"]
+assert feed.channels_for("financialjuice", "NYMEX Nat Gas Jan. futures settle at $3.4770/MMBtu") == ["all-headlines", "settlements"]
+assert feed.channels_for("financialjuice", "OPEC's November crude production slipped on Saudi setback - Survey.") == ["all-headlines", "energy"]
 assert feed.channels_for("financialjuice", "US stock index futures slip") == ["all-headlines", "indices"]
 assert feed.channels_for("financialjuice", "UKMTO: LNG tanker struck by an unknown projectile while transiting the Strait of Hormuz") \
     == ["all-headlines", "energy", "geopolitics"]
 assert feed.channels_for("financialjuice", "JD Vance on Iran: Not in stage of major combat operations") == ["all-headlines", "geopolitics"]
 assert "geopolitics" not in feed.channels_for("financialjuice", "Fed's Warsh warns on inflation")  # "war" is a whole word
+assert feed.channels_for("financialjuice", "House GOP leaders prepare to advance bare-bones funding bill - Politico") == ["all-headlines", "us-politics"]
+assert feed.channels_for("financialjuice", "Trump: If Democrats force shutdown, troops will be removed - Truth Social") \
+    == ["all-headlines", "geopolitics", "us-politics"]
+# sorted by shape, not by words: a share tag goes to stocks, a released number to econ-data
+assert feed.channels_for("financialjuice", "Nvidia taps Russell Reynolds to find chief compliance officer. $NVDA") == ["all-headlines", "stocks"]
+assert "stocks" not in feed.channels_for("financialjuice", "Treasury WI 3y yield 4.827% before $58 billion auction")
+assert feed.channels_for("financialjuice", "US Consumer Credit Actual 6.154B (Forecast 13.1B, Previous 27.84B)") == ["all-headlines", "econ-data"]
+assert feed.channels_for("financialjuice", "US CPI YoY Actual 3.2% (Forecast 3.1%, Previous 3.0%)") == ["all-headlines", "forex", "econ-data"]
 
 # calendar currency filter
 raw = [cal_event("A", "USD", "High", NOW), cal_event("B", "CNY", "High", NOW), cal_event("C", "All", "Low", NOW)]
@@ -211,6 +227,7 @@ notes = lambda sent: [(ch, b["content"]) for ch, b in sent if b.get("content", "
 cal = [cal_event("CPI y/y", "USD", "High", NOW)]
 state = old()
 sent = run(state, NOW + 300, cal, [(1, CPI, NOW + 20), (2, "Dollar jumps after CPI", NOW + 30)], fake_ask)
+# (the CPI line is in econ-data too, but a red-folder result gets its note in red-folder only)
 assert notes(sent) == notes(sent[-2:]) and [ch for ch, _ in notes(sent)] == ["calendar", "red-folder"], sent
 assert notes(sent)[0][1] == "🤖 **AI notes online**\nIt means X.\n-# AI note by test/model"
 assert notes(sent)[1][1].startswith("🤖 **What it means**\nIt means X.")
@@ -244,6 +261,42 @@ geo = notes(run(state, NOW + 1800, [], [], fake_ask))  # half an hour on: the wa
 assert [ch for ch, _ in geo] == ["geopolitics"] and "- Israel answers" in asked[-1] and "Iran" not in asked[-1], asked[-1]
 assert not notes(run(state, NOW + 3600, [], [], fake_ask))  # nothing new, no note
 
+# each channel's note is asked in its own way: speakers one by one, numbers explained
+state = {**old(), "ai": config.AI_MODELS}
+CREDIT = "US Consumer Credit Actual 6.154B (Forecast 13.1B, Previous 27.84B)"
+both = notes(run(state, NOW, [], [(1, "Fed's Waller: Cuts can wait", NOW - 30), (2, CREDIT, NOW - 20)], fake_ask))
+assert [ch for ch, _ in both] == ["fed", "econ-data"], both
+assert "- Fed's Waller: Cuts can wait" in asked[-2] and "per speaker" in asked[-2] and CREDIT not in asked[-2]
+assert f"- {CREDIT}" in asked[-1] and "what it measures" in asked[-1]
+
+# market-open notes: London's 07:45 is 13:15 IST in winter and 12:15 in summer; weekdays, once, within the hour
+at = lambda *when: int(datetime(*when, tzinfo=IST).timestamp())
+LONDON = at(2026, 12, 7, 13, 15)
+assert feed.briefs_due(LONDON - 60, {}) == [] and feed.briefs_due(LONDON, {}) == [("London open", "2026-12-07")]
+assert feed.briefs_due(LONDON + 3540, {}) and not feed.briefs_due(LONDON + 3600, {})  # an hour late: not any more
+assert feed.briefs_due(LONDON + 5 * 86400, {}) == []  # Saturday
+assert feed.briefs_due(at(2026, 7, 6, 12, 15), {}) == [("London open", "2026-07-06")]
+assert feed.briefs_due(at(2026, 12, 7, 19, 45), {}) == [("New York open", "2026-12-07")]
+state = {**old(), "ai": config.AI_MODELS, "briefed": "2026-12-07", "weekly": "2026-W50"}
+del asked[:]
+opening = notes(run(state, LONDON, [cal_event("CPI y/y", "USD", "High", LONDON + 7200)], [(1, "Gold rallies", LONDON - 600)], fake_ask))
+assert [(ch, text.split("\n")[0]) for ch, text in opening] == [(ch, "🤖 **London open**") for ch in config.BRIEF_CHANNELS], opening
+assert "- Gold rallies" in asked[0] and "- 15:15 USD CPI y/y (High impact)" in asked[0] and "About gold only" in asked[1], asked[0]
+assert not notes(run(state, LONDON + 60, [], [], fake_ask))  # once a day
+
+# must-read: off without a rule (as everywhere above); with one, a pick at most every ten minutes from the new
+# lines, routine ones left out; nothing is posted when the model finds none
+config.MUST_READ = "Anything that moves gold."
+state = {**old(), "ai": config.AI_MODELS}
+picks = notes(run(state, NOW, [], [(1, "Gold rallies", NOW - 30), (2, "Tuesday FX Options Expiries", NOW - 20)], fake_ask))
+assert [(ch, text.split("\n")[0]) for ch, text in picks] == [("must-read", "🤖 **Must read**")], picks
+assert "- Gold rallies" in asked[-1] and "Expiries" not in asked[-1] and "Anything that moves gold." in asked[-1]
+assert not notes(run(state, NOW + 300, [], [(3, "Gold slips", NOW + 290)], fake_ask))  # five minutes on: it waits
+del asked[:]
+assert not notes(run(state, NOW + 600, [], [], lambda q: asked.append(q) or ("NONE.", "test/model")))
+assert len(asked) == 1 and "- Gold slips" in asked[0]  # asked, and nothing met the rule
+config.MUST_READ = ""
+
 # RSS 1.0: namespaced items, ISO dates
 rdf = (b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" '
        b'xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><items/></channel><item rdf:about="https://b/1">'
@@ -252,7 +305,7 @@ assert feed.parse_rss(rdf) == [{"id": "https://b/1", "title": "Rate held", "link
                                 "ts": int(datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc).timestamp())}]
 
 # a keyword-sorted feed other than FinancialJuice stays out of all-headlines, and falls back to analysis
-assert feed.channels_for("fxstreet", "Gold price slips as Fed decision looms") == ["gold", "central-banks"]
+assert feed.channels_for("fxstreet", "Gold price slips as Fed decision looms") == ["gold", "fed"]
 assert feed.channels_for("fxstreet", "Week ahead: five things to watch") == ["analysis"]
 
 # each feed is read no more often than config says; a feed added later starts silently, with its label

@@ -6,9 +6,10 @@ GUILD_ID = "1579468168232050740"
 
 # category name -> text channels created inside it
 CHANNELS = {
-    "CALENDAR": ["calendar", "red-folder"],
-    "NEWS": ["all-headlines", "forex", "gold", "indices", "central-banks", "energy", "geopolitics", "analysis"],
-    "ROUTINE": ["fx-options", "bond-auctions"],
+    "CALENDAR": ["calendar", "red-folder", "must-read"],
+    "NEWS": ["all-headlines", "forex", "gold", "indices", "fed", "central-banks", "energy", "geopolitics",
+             "us-politics", "stocks", "econ-data", "analysis"],
+    "ROUTINE": ["fx-options", "bond-auctions", "settlements"],
 }
 
 CURRENCIES = {"USD", "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "All"}
@@ -39,7 +40,7 @@ FEED_EVERY = {"financialjuice": 2, "fed": 30, "fed_speeches": 30, "ecb": 30, "bo
 
 # Feeds that always go to one channel. A feed not listed here is sorted by ROUTINE and KEYWORDS below: FinancialJuice also
 # goes to all-headlines every time, any other such feed goes to analysis when no keyword matches.
-FEED_CHANNEL = {"investinglive": "analysis", "fed": "central-banks", "fed_speeches": "central-banks",
+FEED_CHANNEL = {"investinglive": "analysis", "fed": "fed", "fed_speeches": "fed",
                 "ecb": "central-banks", "boe": "central-banks"}
 
 # Put in front of a feed's headlines, for feeds whose headlines do not say who is speaking.
@@ -65,10 +66,16 @@ POSITIONING = {
 # KEYWORDS: "Tuesday FX Options Expiries" says "FX" but is not forex news. Whole words, any case.
 ROUTINE = {
     "fx-options": ["option expiries", "options expiries", "option expiry", "options expiry"],
-    "bond-auctions": ["auction", "auctions", "bid-to-cover", "buyback", "buybacks", "biweekly purchases"],
+    "bond-auctions": ["auction", "auctions", "bid-to-cover", "buyback", "buybacks", "biweekly purchases",
+                      # auction results that do not say "auction": "US 3-Year Note High Yield Actual 4.819%"
+                      "Note High Yield", "Bond High Yield", "Bill High Yield", "Fed bids"],
+    # the day's closing prices: "NYMEX WTI crude Jan. futures settle at $81.59 a barrel"
+    "settlements": ["futures settle", "futures settles", "settle at", "settles at"],
 }
 
 # A FinancialJuice headline lands in every channel here whose keywords match (whole words, any case).
+# Two more channels are sorted by a headline's shape, not by words (feed.py, channels_for): stocks takes a
+# line that carries a share tag like $NVDA, econ-data takes a released number, "... Actual 3.2% (Forecast 3.1%, ...".
 KEYWORDS = {
     "forex": [
         "dollar", "USD", "euro", "EUR", "pound", "sterling", "GBP", "yen", "JPY", "franc", "CHF",
@@ -101,12 +108,23 @@ KEYWORDS = {
         "ceasefire", "cease-fire", "truce", "geopolitical", "geopolitics", "tanker", "tankers", "war", "wars",
         "export controls",
     ],
+    # Washington: budget fights, taxes and courts move the dollar and US indices. Not every line a politician
+    # says: what the President says about Iran is geopolitics.
+    "us-politics": [
+        "shutdown", "Congress", "Congressional", "Senate", "Senator", "House GOP", "House Republicans",
+        "House Democrats", "House Speaker", "Democrats", "Republicans", "GOP", "White House", "executive order",
+        "Supreme Court", "funding bill", "spending bill", "debt ceiling", "debt limit", "tax code", "tax bill",
+        "tax cuts", "filibuster", "midterm", "midterms",
+    ],
+    # the Fed has its own channel: it moves the dollar, gold and US indices alike
+    "fed": ["Fed", "FOMC", "Powell", "Federal Reserve", "dot plot"],
     "central-banks": [
-        "Fed", "FOMC", "Powell", "Federal Reserve", "ECB", "Lagarde", "BoE", "Bank of England",
-        "Bailey", "BoJ", "Bank of Japan", "Ueda", "SNB", "RBA", "BoC", "RBNZ",
-        "rate cut", "rate hike", "rate decision", "interest rate", "dot plot", "hawkish", "dovish",
+        "ECB", "Lagarde", "BoE", "Bank of England", "Bailey", "BoJ", "Bank of Japan", "Ueda", "SNB", "RBA", "BoC", "RBNZ",
     ],
 }
+
+# Rate talk that names no bank ("Markets price a rate cut in March") goes to central-banks.
+RATE_WORDS = ["rate cut", "rate hike", "rate decision", "interest rate", "hawkish", "dovish"]
 
 # A plain-language line shown under each red-folder alert. The first entry whose words appear in the event
 # title wins (any case), so keep specific entries above general ones. "The currency" is the event's own.
@@ -145,7 +163,35 @@ NOTES = {
 
 # Topic channels that get an AI note on their new headlines: channel -> minutes between two notes there.
 # A burst of headlines (a speech, a war update) waits and gets one note, not ten.
-AI_CHANNELS = {"geopolitics": 30, "central-banks": 30}
+AI_CHANNELS = {"geopolitics": 30, "fed": 30, "central-banks": 30, "us-politics": 60, "econ-data": 10}
+
+# What the note in a channel is asked for. A channel not listed here gets three sentences on what is going on.
+_SPEAKERS = ("One short line per speaker: the name, what they said in a few words, and whether that leans hawkish "
+             "(toward higher rates), dovish (toward lower rates) or neither. Headlines that are not a speaker's words "
+             "get one line together. Then one sentence on what it usually means for that bank's currency.")
+AI_ASKS = {
+    "fed": _SPEAKERS, "central-banks": _SPEAKERS,
+    "econ-data": ("For each number, and for the four that matter most when there are more: one short line saying what "
+                  "it measures and whether it came in stronger or weaker than forecast. Then one sentence: do releases "
+                  "like these usually move the US dollar, gold or US stock indices, or are they minor?"),
+}
+
+# A "what is driving it" note shortly before a market opens, Monday to Friday.
+# name -> [the market's own time zone, the time on its clock]. Its own clock, so summer time is followed:
+# London's 07:45 is 13:15 in India in winter and 12:15 in summer.
+BRIEFS = {"London open": ["Europe/London", "07:45"], "New York open": ["America/New_York", "09:15"]}
+# The channels that get one, and what each note is about.
+BRIEF_CHANNELS = {
+    "forex": "the major currencies against the US dollar",
+    "gold": "gold",
+    "indices": "US stock indices (Nasdaq, S&P 500, Dow)",
+}
+
+# The must-read picker: every MUST_READ_EVERY minutes one AI call reads the new headlines and posts the few that
+# meet the rule below in #must-read, with a sentence on why. Nothing is posted when none meets it.
+MUST_READ_EVERY = 10
+# TODO(human): the rule, in plain English, one to three sentences. While it is empty the picker is switched off.
+MUST_READ = ""
 
 # AI notes: an explanation after each red-folder result, a morning brief, a few lines on the week, and AI_CHANNELS.
 # Each entry is [provider, model]. They are tried in order and the first that answers wins. An entry whose
