@@ -137,10 +137,32 @@ assert label("Gold hits record high") == ""
 # results: a data headline within ten minutes after a red-folder event also lands in red-folder
 cal = [cal_event("CPI y/y", "USD", "High", NOW)]
 fj = [(1, CPI, NOW + 20), (2, CPI, NOW + 3600), (3, "Dollar jumps after CPI", NOW + 30)]
-sent = run({"seen": ["old"]}, NOW + 300, cal, fj)
+week = {"seen": ["old"]}
+sent = run(week, NOW + 300, cal, fj)
 red = [b["content"] for ch, b in sent if ch == "red-folder"]
 assert len(red) == 1 and red[0].count("•") == 1 and "x/1>" in red[0] and red[0].endswith("**above**"), sent
+assert list(week["results"]) == ["1"]  # remembered for Saturday
 assert not [1 for ch, _ in run({"seen": ["old"]}, NOW + 300, [], fj) if ch == "red-folder"]  # no event, no result
+
+# Saturday review: the week's results once, in calendar, then the list starts over
+SAT = int(datetime(2026, 12, 12, 7, 0, tzinfo=IST).timestamp())
+posts = [b.get("content", "") for ch, b in run(week, SAT) if ch == "calendar"]
+review = [p for p in posts if "Week in review" in p]
+assert len(review) == 1 and "**Monday 07 Dec**" in review[0] and review[0].endswith(f"• {CPI} **above**"), posts
+assert week["results"] == {} and week["reviewed"] == "2026-W50"
+assert not [1 for _, b in run(week, SAT + 300) if "Week in review" in b.get("content", "")]
+assert feed.review_lines([])[-1] == "No results were captured this week."
+
+# final call: one message about five minutes before, only for events announced in an earlier run
+cal = [cal_event("Soon", "USD", "High", NOW + 2000), cal_event("Twin", "USD", "High", NOW + 2000)]
+state = {"seen": ["old"]}
+assert len([1 for ch, b in run(state, NOW, cal) if ch == "red-folder" and "embeds" in b]) == 2  # 33 minutes before
+assert not [1 for ch, _ in run(state, NOW + 1500, cal) if ch == "red-folder"]  # 8 minutes before: too early
+calls = [b for ch, b in run(state, NOW + 1700, cal) if ch == "red-folder"]  # 5 minutes before
+assert len(calls) == 1 and calls[0]["content"].count(f"<t:{NOW + 2000}:R>") == 2 and "Twin" in calls[0]["content"], calls
+assert not [1 for ch, _ in run(state, NOW + 1760, cal) if ch == "red-folder"]  # only once
+late = [b for ch, b in run({"seen": ["old"]}, NOW + 1700, cal) if ch == "red-folder"]
+assert len(late) == 2 and all("embeds" in b for b in late), late  # first seen this late: the announcement is enough
 
 # a source that keeps failing is reported once, on the sixth run in a row; the count starts over when it works
 def broken(url):

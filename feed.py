@@ -36,9 +36,9 @@ def filter_calendar(raw):
     return out
 
 
-def alerts_due(events, alerted, now):
-    return [e for e in events if config.should_alert(e) and 0 < e["ts"] - now <= 35 * 60
-            and ev_key(e) not in alerted]
+def alerts_due(events, alerted, now, window=35 * 60, tag=""):
+    return [e for e in events if config.should_alert(e) and 0 < e["ts"] - now <= window
+            and tag + ev_key(e) not in alerted]
 
 
 def upcoming(events, now):
@@ -141,6 +141,19 @@ def weekly_embed(events):
             "description": ("\n".join(lines).strip() or "No high impact events this week.")[:4000]}
 
 
+def review_lines(results):
+    """Saturday's review: the week's red-folder results by day. Lines, not an embed, so a busy week is split, not cut."""
+    lines, last = ["**Week in review: how the red-folder numbers came in**"], None
+    for r in sorted(results, key=lambda r: r["ts"]):
+        d = datetime.fromtimestamp(r["ts"], IST).date()
+        if d != last:
+            lines.append(f"\n**{d:%A %d %b}**")
+            last = d
+        note = result_note(r["title"])
+        lines.append(f"• {r['title']}" + (f" **{note}**" if note else ""))
+    return lines if last else lines + ["No results were captured this week."]
+
+
 # ---------- network ----------
 
 def fetch(url):
@@ -199,6 +212,7 @@ def dry_post(channel, body):
 def run(state, now, get, post):
     first = not state.get("seen")
     fails = state.setdefault("fails", {})  # source -> runs in a row it has failed
+    results = state.setdefault("results", {})  # headline id -> this week's red-folder results, for Saturday's review
     warnings = []
 
     def failed(name, e):
@@ -238,9 +252,16 @@ def run(state, now, get, post):
         return
 
     alerted = state.setdefault("alerted", [])
-    for e in alerts_due(events, alerted, now):
+    due = alerts_due(events, alerted, now)
+    for e in due:
         post("red-folder", {"embeds": [alert_embed(e)]})
         alerted.append(ev_key(e))
+    # Final call on the run about five minutes before (seven leaves room for a late start), as one message.
+    # Not for an event announced in this same run: that alert already says how soon it is.
+    soon = [e for e in alerts_due(events, alerted, now, 7 * 60, "soon|") if e not in due]
+    if soon:
+        post("red-folder", {"content": "\n".join(f"⏰ <t:{e['ts']}:R> **{e['country']} {e['title']}**" for e in soon)})
+        alerted.extend("soon|" + ev_key(e) for e in soon)
     del alerted[:-500]
 
     ist = datetime.fromtimestamp(now, IST)
@@ -252,10 +273,17 @@ def run(state, now, get, post):
         if ist.weekday() == 0 and state.get("weekly") != week:
             post("calendar", {"embeds": [weekly_embed(events)]})
             state["weekly"] = week
+        if ist.weekday() == 5 and state.get("reviewed") != week:
+            for text in split_messages(review_lines(results.values())):
+                post("calendar", {"content": text})
+            state["reviewed"] = week
+            results.clear()
 
     seen = state["seen"]
     seen_set = set(seen)
     fresh = sorted({it["id"]: it for it in items if it["id"] not in seen_set}.values(), key=lambda it: it["ts"])
+    # keyed by id: a headline that is posted again after a failed run still counts once
+    results.update({it["id"]: {"title": it["title"], "ts": it["ts"]} for it in fresh if "red-folder" in it["channels"]})
     by_channel = {}
     for it in fresh:
         for ch in it["channels"]:
