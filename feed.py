@@ -448,7 +448,7 @@ def make_ask(keys):
                 text = ""
             if text:
                 print(f"AI: {model} answered")  # in the log, so it is clear which model is doing the work
-                return text[:1700], model  # a Discord message holds 2000 characters
+                return text[:3600], model  # two Discord messages at most: run() splits a long note between lines
         return "", ""
     return ask
 
@@ -649,9 +649,9 @@ def run(state, now, get, post, ask=None):
                 continue
             if text:
                 shown = with_links(text, links[0] if links else {})
-                if len(shown) > 1900:  # the links would push the message past Discord's 2000 characters
-                    shown = text
-                post(channel, {"content": f"🤖 **{heading}**\n{shown}\n-# AI note by {model}"})
+                # a Discord message holds 2000 characters: a longer note goes out as two, split between lines
+                for part in split_messages(f"🤖 **{heading}**\n{shown}\n-# AI note by {model}".split("\n")):
+                    post(channel, {"content": part})
                 if channel == "must-read":  # the last few picks go into the next question, so a story is not sent twice
                     state["picked"] = (state.get("picked", []) + [" ".join(text.split())[:300]])[-6:]
             elif if_silent:

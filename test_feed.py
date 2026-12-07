@@ -280,6 +280,14 @@ assert [ch for ch, _ in both] == ["fed", "econ-data"], both
 assert "- Fed's Waller: Cuts can wait" in asked[-2] and "per speaker" in asked[-2] and CREDIT not in asked[-2]
 assert f"- {CREDIT}" in asked[-1] and "what it measures" in asked[-1]
 
+# a long note goes out as two messages, split between lines and never inside one
+long_note = "\n".join(f"**Line {i}:** " + "x" * 80 for i in range(30))
+state = {**old(), "ai": config.AI_MODELS}
+sent = run(state, NOW, [], [(1, "Iran fires missiles", NOW - 30)], lambda q: (long_note, "test/model"))
+parts = [b["content"] for ch, b in sent if ch == "geopolitics" and "flags" not in b]
+assert len(parts) == 2 and all(len(p) <= 1900 for p in parts), parts
+assert "\n".join(parts) == f"🤖 **What it means**\n{long_note}\n-# AI note by test/model"
+
 # market-open notes: London's 07:45 is 13:15 IST in winter and 12:15 in summer; weekdays, once, within the hour
 at = lambda *when: int(datetime(*when, tzinfo=IST).timestamp())
 LONDON = at(2026, 12, 7, 13, 15)
