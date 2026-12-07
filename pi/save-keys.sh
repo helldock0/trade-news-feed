@@ -27,4 +27,4 @@ else:
     print("OpenRouter: no key given, AI notes stay off.")
 EOF
 mv "$HOME/.trade-feed-env.new" "$HOME/.trade-feed-env"
-echo "Keys saved. The feed runs from the next full minute; its log is ~/.trade-feed.log"
+echo "Keys saved on the Pi."

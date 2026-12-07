@@ -223,7 +223,7 @@ week_notes = notes(run(state, SAT, [], [], fake_ask))
 assert [text.split("\n")[0] for _, text in week_notes] == ["🤖 **Overnight brief**", "🤖 **The week in short**"], week_notes
 assert f"• {CPI} **above**" in asked[1] and state["recent"] == [] and "- none" in asked[0]
 
-# RSS 1.0, as the Bank of Canada and the RBA send it: namespaced items, ISO dates
+# RSS 1.0, as the RBA sends it: namespaced items, ISO dates
 rdf = (b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" '
        b'xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><items/></channel><item rdf:about="https://b/1">'
        b"<title> Rate held </title><link>https://b/1</link><dc:date>2026-12-07T10:00:00+11:00</dc:date></item></rdf:RDF>")
