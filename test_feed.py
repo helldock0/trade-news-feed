@@ -297,6 +297,13 @@ del asked[:]
 assert not notes(run(state, NOW + 600, [], [], lambda q: asked.append(q) or ("NONE.", "test/model")))
 assert len(asked) == 1 and "- Gold slips" in asked[0]  # asked, and nothing met the rule
 assert "already sent to the reader:\n- It means X." in asked[0] and state["picked"] == ["It means X."]  # it is told its last picks
+# a pick quotes its headline; the quote becomes the link to the source, and of two titles that overlap the longer wins
+assert feed.with_links('"Gold up" and "Gold up again".', {"Gold up": "https://a", "Gold up again": "https://b"}) \
+    == '"[Gold up](<https://a>)" and "[Gold up again](<https://b>)".'
+state = {**old(), "ai": config.AI_MODELS}
+picks = notes(run(state, NOW, [], [(1, "Gold rallies", NOW - 30)], lambda q: ('"Gold rallies": it matters.', "test/model")))
+assert picks == [("must-read", '🤖 **Must read**\n"[Gold rallies](<https://x/1>)": it matters.\n-# AI note by test/model')], picks
+assert state["picked"] == ['"Gold rallies": it matters.']  # remembered without the link
 config.MUST_READ = ""
 
 # RSS 1.0: namespaced items, ISO dates

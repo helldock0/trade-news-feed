@@ -150,9 +150,22 @@ def note_for(title):
     return next((text for words, text in config.NOTES.items() if words.lower() in title.lower()), "")
 
 
+def link_to(title, link):
+    return f"[{title.replace('[', '(').replace(']', ')')}](<{link}>)"
+
+
 def headline_line(it):
     note = result_note(it["title"])
-    return f"• [{it['title'].replace('[', '(').replace(']', ')')}](<{it['link']}>)" + (f" **{note}**" if note else "")
+    return f"• {link_to(it['title'], it['link'])}" + (f" **{note}**" if note else "")
+
+
+def with_links(text, links):
+    """text with each headline it quotes word for word turned into the link to its source. links: title -> link."""
+    # shortcut: a headline the model rewords gets no link, number the headlines in the question if that happens often
+    if not links:
+        return text
+    titles = sorted(links, key=len, reverse=True)  # one pass, longest first: of two titles that overlap, the longer wins
+    return re.sub("|".join(map(re.escape, titles)), lambda m: link_to(m[0], links[m[0]]), text)
 
 
 def result_line(title):
@@ -295,7 +308,7 @@ def must_read_question(heads, picked):
             + ("Your last picks, already sent to the reader:\n" + "\n".join(f"- {p}" for p in picked) + "\n\n" if picked else "")
             + "Pick at most three of the new headlines that meet the rule. Most headlines do not. Leave out a story you "
               "already sent unless the new headline changes it, and take only one of several that say the same. "
-              "For each pick: the headline word for word, then two short sentences: what it means in plain words, and "
+              "For each pick: the headline copied exactly as it stands above, then two short sentences: what it means in plain words, and "
               "what it usually means for the US dollar, gold or US stock indices. "
               "If none meets the rule, answer with the single word NONE.")
 
@@ -560,8 +573,10 @@ def run(state, now, get, post, ask=None):
         picks = pending.setdefault("must-read", [])
         picks.extend(it["title"] for it in by_channel.get("all-headlines", []) if not matches(config.ROUTINE, it["title"]))
         if picks and now - noted.get("must-read", 0) >= config.MUST_READ_EVERY * 60 - 20:  # the slack of the feed reads
-            jobs.append(("must-read", "Must read",
-                         must_read_question(pending.pop("must-read")[-60:], state.get("picked", [])), ""))
+            heads = pending.pop("must-read")[-60:]
+            # no headlines are posted in must-read, so a pick carries the link to its source itself
+            sources = {title: link for _, title, link, _ in state["recent"] if title in heads}
+            jobs.append(("must-read", "Must read", must_read_question(heads, state.get("picked", [])), "", sources))
             noted["must-read"] = now
 
     briefed = state.setdefault("session_briefed", {})  # note in config.BRIEFS -> the day it was last written
@@ -571,12 +586,15 @@ def run(state, now, get, post, ask=None):
             jobs.append((ch, name, session_question(name, about, state["recent"], events, now), ""))
 
     if ask:
-        for channel, heading, question, if_silent in jobs:
+        for channel, heading, question, if_silent, *links in jobs:  # links: only the must-read job brings them
             text, model = ask(question)
             if text.strip(" .").upper() == "NONE":  # the must-read picker found nothing worth a post
                 continue
             if text:
-                post(channel, {"content": f"🤖 **{heading}**\n{text}\n-# AI note by {model}"})
+                shown = with_links(text, links[0] if links else {})
+                if len(shown) > 1900:  # the links would push the message past Discord's 2000 characters
+                    shown = text
+                post(channel, {"content": f"🤖 **{heading}**\n{shown}\n-# AI note by {model}"})
                 if channel == "must-read":  # the last few picks go into the next question, so a story is not sent twice
                     state["picked"] = (state.get("picked", []) + [" ".join(text.split())[:300]])[-6:]
             elif if_silent:
