@@ -78,14 +78,40 @@ def split_messages(lines, limit=1900):
     return msgs + [cur] if cur else msgs
 
 
+RESULT = re.compile(r"Actual (\S+) \(Forecast (\S+), Previous")  # "US CPI YoY Actual 3.2% (Forecast 3.1%, Previous 3%)"
+NUMBER = re.compile(r"(-?[\d,]*\.?\d+)(.*)")  # the number, then its unit
+
+
+def is_result(it, events):
+    """A data-release headline published within ten minutes after a red-folder event."""
+    # shortcut: matched by time only, so same-minute data from another country rides along, add a country check if it gets noisy
+    return bool(RESULT.search(it["title"])) and any(
+        config.should_alert(e) and -60 <= it["ts"] - e["ts"] <= 600 for e in events)
+
+
+def result_note(title):
+    """config.surprise's label for a data-release headline, "" when the two numbers cannot be compared."""
+    m = RESULT.search(title)
+    a, f = (NUMBER.fullmatch(g) for g in m.groups()) if m else (None, None)
+    if not a or not f or a[2] != f[2]:  # no forecast given, or different units (K against M)
+        return ""
+    return config.surprise(float(a[1].replace(",", "")), float(f[1].replace(",", "")))
+
+
+def note_for(title):
+    return next((text for words, text in config.NOTES.items() if words.lower() in title.lower()), "")
+
+
 def headline_line(it):
-    return f"• [{it['title'].replace('[', '(').replace(']', ')')}](<{it['link']}>)"
+    note = result_note(it["title"])
+    return f"• [{it['title'].replace('[', '(').replace(']', ')')}](<{it['link']}>)" + (f" **{note}**" if note else "")
 
 
 def alert_embed(e):
     ts = e["ts"]
+    note = note_for(e["title"])
     return {"color": 0xE74C3C, "title": f"{FLAGS.get(e['country'], '')} {e['country']} {e['title']}",
-            "description": f"<t:{ts}:t> · <t:{ts}:R>",
+            "description": f"<t:{ts}:t> · <t:{ts}:R>" + (f"\n{note}" if note else ""),
             "fields": [{"name": "Forecast", "value": e["forecast"] or "-", "inline": True},
                        {"name": "Previous", "value": e["previous"] or "-", "inline": True}]}
 
@@ -172,13 +198,22 @@ def dry_post(channel, body):
 
 def run(state, now, get, post):
     first = not state.get("seen")
+    fails = state.setdefault("fails", {})  # source -> runs in a row it has failed
+    warnings = []
+
+    def failed(name, e):
+        print(f"{name} failed: {e}", file=sys.stderr)
+        fails[name] = fails.get(name, 0) + 1
+        if fails[name] == 6:  # about half an hour: say it once, the count starts over when the source works again
+            warnings.append(f"⚠️ **{name}** has failed 6 runs in a row: {str(e)[:200]}")
 
     if now - state.get("calendar_fetched", 0) > 3600:
         try:
             state["calendar"] = filter_calendar(json.loads(get(config.CALENDAR_URL)))
             state["calendar_fetched"] = now
+            fails.pop("calendar", None)
         except Exception as e:
-            print(f"calendar fetch failed: {e}", file=sys.stderr)
+            failed("calendar", e)
     events = state.setdefault("calendar", [])
     state["upcoming"] = upcoming(events, now)
     state["updated"] = now
@@ -187,9 +222,15 @@ def run(state, now, get, post):
     for src, url in config.FEEDS.items():
         try:
             for it in parse_rss(get(url)):
-                items.append({**it, "channels": channels_for(src, it["title"])})
+                channels = channels_for(src, it["title"])
+                if is_result(it, events):
+                    channels.append("red-folder")
+                items.append({**it, "channels": channels})
+            fails.pop(src, None)
         except Exception as e:
-            print(f"{src} feed failed: {e}", file=sys.stderr)
+            failed(src, e)
+    if warnings:
+        post("calendar", {"content": "\n".join(warnings)})
 
     if first:
         state["seen"] = [it["id"] for it in items]

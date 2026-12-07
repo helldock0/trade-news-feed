@@ -46,6 +46,41 @@ KEYWORDS = {
     ],
 }
 
+# A plain-language line shown under each red-folder alert. The first entry whose words appear in the event
+# title wins (any case), so keep specific entries above general ones. "The currency" is the event's own.
+_RATE = ("Interest rate decision. A hike, or a hold when a cut was expected, usually lifts the currency; "
+         "a cut usually weakens it. The statement and press conference often move price more than the number.")
+_STATEMENT = ("The central bank explains its decision. Hints of higher rates for longer (hawkish) usually lift "
+              "the currency; hints of cuts (dovish) usually weaken it.")
+_SPEECH = "A speech, so there is no number to compare. Price reacts only if rates or inflation are discussed in a new way."
+NOTES = {
+    "ADP Non-Farm": "Private-sector jobs estimate, a preview of the official jobs report two days later. More jobs than forecast usually lifts the dollar.",
+    "Non-Farm Employment": "NFP: jobs added in the US last month, the biggest release of the month. More than forecast usually lifts the dollar and weighs on gold. The first minutes are fast and wild.",
+    "Unemployment Claims": "New claims for jobless benefits last week. Higher than forecast means a weaker job market and usually weakens the dollar.",
+    "Claimant Count": "People claiming jobless benefits in the UK. Higher than forecast usually weakens the pound.",
+    "Unemployment Rate": "Share of workers without a job. Higher than forecast usually weakens the currency.",
+    "Employment Change": "Jobs added last month. More than forecast usually lifts the currency.",
+    "Earnings": "Wage growth. Faster than forecast points to stubborn inflation and usually lifts the currency.",
+    "JOLTS": "Open job vacancies in the US. More than forecast means a strong job market and usually lifts the dollar.",
+    "Core PCE": "The Fed's preferred inflation measure. Higher than forecast makes rate cuts less likely: usually lifts the dollar and weighs on gold and stocks.",
+    "Inflation Expectations": "How much inflation people expect. Higher than forecast usually lifts the currency.",
+    "CPI": "Consumer prices, the main inflation number. Higher than forecast makes rate cuts less likely and usually lifts the currency. A high US CPI also tends to weigh on gold and stocks.",
+    "PPI": "Prices producers charge, an early hint for consumer inflation. Higher than forecast usually lifts the currency.",
+    "Retail Sales": "How much shoppers spent. Higher than forecast usually lifts the currency.",
+    "GDP": "Growth of the whole economy. Higher than forecast usually lifts the currency.",
+    "PMI": "Survey of business managers: above 50 means growth, below 50 means shrinking. Higher than forecast usually lifts the currency.",
+    "Consumer Confidence": "Survey of how households feel about the economy. Higher than forecast is mildly good for the currency.",
+    "Consumer Sentiment": "Survey of how households feel about the economy. Higher than forecast is mildly good for the currency.",
+    "Federal Funds Rate": _RATE, "Refinancing Rate": _RATE, "Bank Rate": _RATE, "Policy Rate": _RATE,
+    "Cash Rate": _RATE, "Overnight Rate": _RATE,
+    "Press Conference": "The central bank head answers questions live. Price can swing on single sentences for the whole hour.",
+    "Economic Projections": "The Fed's own forecasts, with the 'dot plot' of where its members expect rates to go.",
+    "Minutes": "Detailed notes from the last rate meeting. Usually a small move, unless they show a split nobody expected.",
+    "Statement": _STATEMENT, "Monetary Policy": _STATEMENT,
+    "Speaks": _SPEECH, "Testifies": _SPEECH,
+    "OPEC": "Oil producers meet. Moves oil, and through oil the Canadian dollar.",
+}
+
 
 def should_alert(event) -> bool:
     """event: {"title","country","date","impact","forecast","previous","ts"}, impact is
@@ -54,3 +89,14 @@ def should_alert(event) -> bool:
         return True
     # Medium only for US data: the dollar is one side of forex, gold and US indices alike. Speeches are mostly noise.
     return event["impact"] == "Medium" and event["country"] == "USD" and "Speaks" not in event["title"]
+
+
+def surprise(actual: float, forecast: float) -> str:
+    """Label shown after a released number, for example "▲ above forecast". Both arguments are plain numbers
+    in the same unit: 3.2 and 3.1 for "Actual 3.2% (Forecast 3.1%". Return "" to show no label."""
+    # Any gap counts: a tolerance that hides 180K against 185K would also hide CPI 4.1% against 4.0%.
+    if actual > forecast:
+        return "▲ above forecast"
+    if actual < forecast:
+        return "▼ below forecast"
+    return "= as forecast"

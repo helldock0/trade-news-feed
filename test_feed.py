@@ -12,8 +12,16 @@ assert rule({"impact": "Medium", "country": "USD", "title": "ISM Services PMI"})
 assert not rule({"impact": "Medium", "country": "USD", "title": "FOMC Member Waller Speaks"})
 assert not rule({"impact": "Medium", "country": "EUR", "title": "German ZEW Economic Sentiment"})
 assert not rule({"impact": "Low", "country": "USD", "title": "Wholesale Inventories m/m"})
-# ... and pin a fixed rule for the rest, so tuning config.py never breaks the feed's own tests
+# the notes table is theirs too: only check that specific entries win over general ones
+note = feed.note_for
+assert note("Non-Farm Employment Change") != note("ADP Non-Farm Employment Change")
+assert note("Unemployment Claims") != note("Unemployment Rate") != note("Employment Change")
+assert note("Monetary Policy Meeting Minutes") == note("FOMC Meeting Minutes") != note("Monetary Policy Statement")
+assert all(note(t) for t in ("Core CPI m/m", "Federal Funds Rate", "Official Cash Rate", "Fed Chair Powell Speaks"))
+assert note("Bank Holiday") == ""
+# ... and pin fixed rules for the rest, so tuning config.py never breaks the feed's own tests
 config.should_alert = lambda e: e["impact"] == "High"
+config.surprise = lambda actual, forecast: "above" if actual > forecast else "below" if actual < forecast else "in line"
 
 IST = feed.IST
 NOW = int(datetime(2026, 12, 7, 3, 0, tzinfo=IST).timestamp())  # Monday 03:00 IST, before the 06:00 briefing
@@ -27,7 +35,8 @@ def cal_event(title, country, impact, ts):
 
 def rss(items):
     body = "".join(f"<item><title>FinancialJuice: {t}</title><link>https://x/{i}</link>"
-                   f"<pubDate>{formatdate(1_800_000_000 + i)}</pubDate><guid>{i}</guid></item>" for i, t in items)
+                   f"<pubDate>{formatdate(ts[0] if ts else 1_800_000_000 + i, usegmt=True)}</pubDate><guid>{i}</guid></item>"
+                   for i, t, *ts in items)
     return f"<rss><channel>{body}</channel></rss>".encode()
 
 
@@ -110,5 +119,41 @@ up = state["upcoming"]
 assert [e["title"] for e in up] == ["Soon", "Later"]
 assert set(up[0]) == {"title", "country", "impact", "forecast", "previous", "ts"}
 assert state["updated"] == NOW and state["calendar_fetched"] == NOW
+
+# the alert carries the plain-language note
+embed = feed.alert_embed({"title": "Core CPI m/m", "country": "USD", "ts": NOW, "forecast": "", "previous": ""})
+assert embed["description"] == f"<t:{NOW}:t> · <t:{NOW}:R>\n{feed.note_for('Core CPI m/m')}"
+
+# surprise label: only when both numbers are there and in the same unit
+label = feed.result_note
+CPI = "US CPI YoY Actual 3.2% (Forecast 3.1%, Previous 3.0%)"
+assert label(CPI) == "above"
+assert label("US Jobless Claims Actual 220K (Forecast 225K, Previous 219K)") == "below"
+assert label("UK GDP MoM Actual -0.1% (Forecast -0.1%, Previous 0.2%)") == "in line"
+assert label("US 3-Month Bill High Yield Actual 4.255% (Forecast -, Previous 4.220%)") == ""
+assert label("US New Home Sales Actual 1.02M (Forecast 980K, Previous 950K)") == ""
+assert label("Gold hits record high") == ""
+
+# results: a data headline within ten minutes after a red-folder event also lands in red-folder
+cal = [cal_event("CPI y/y", "USD", "High", NOW)]
+fj = [(1, CPI, NOW + 20), (2, CPI, NOW + 3600), (3, "Dollar jumps after CPI", NOW + 30)]
+sent = run({"seen": ["old"]}, NOW + 300, cal, fj)
+red = [b["content"] for ch, b in sent if ch == "red-folder"]
+assert len(red) == 1 and red[0].count("•") == 1 and "x/1>" in red[0] and red[0].endswith("**above**"), sent
+assert not [1 for ch, _ in run({"seen": ["old"]}, NOW + 300, [], fj) if ch == "red-folder"]  # no event, no result
+
+# a source that keeps failing is reported once, on the sixth run in a row; the count starts over when it works
+def broken(url):
+    if url == config.FEEDS["financialjuice"]:
+        raise OSError("HTTP Error 403: Forbidden")
+    return make_get([], [])(url)
+
+
+state, sent = {"seen": ["old"]}, []
+for i in range(8):
+    feed.run(state, NOW + i * 300, broken, lambda ch, body: sent.append((ch, body)))
+assert len(sent) == 1 and sent[0][0] == "calendar" and "financialjuice" in sent[0][1]["content"], sent
+run(state, NOW + 2700)
+assert "financialjuice" not in state["fails"]
 
 print("all tests passed")
