@@ -5,6 +5,16 @@ from datetime import datetime, timedelta, timezone
 import config
 import feed
 
+# the alert rule in config.py is the user's to tune, so check it once here ...
+rule = config.should_alert
+assert rule({"impact": "High", "country": "NZD", "title": "Official Cash Rate"})
+assert rule({"impact": "Medium", "country": "USD", "title": "ISM Services PMI"})
+assert not rule({"impact": "Medium", "country": "USD", "title": "FOMC Member Waller Speaks"})
+assert not rule({"impact": "Medium", "country": "EUR", "title": "German ZEW Economic Sentiment"})
+assert not rule({"impact": "Low", "country": "USD", "title": "Wholesale Inventories m/m"})
+# ... and pin a fixed rule for the rest, so tuning config.py never breaks the feed's own tests
+config.should_alert = lambda e: e["impact"] == "High"
+
 IST = feed.IST
 NOW = int(datetime(2026, 12, 7, 3, 0, tzinfo=IST).timestamp())  # Monday 03:00 IST, before the 06:00 briefing
 SEVEN = int(datetime(2026, 12, 7, 7, 0, tzinfo=IST).timestamp())  # Monday 07:00 IST

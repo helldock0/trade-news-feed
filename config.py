@@ -50,5 +50,7 @@ KEYWORDS = {
 def should_alert(event) -> bool:
     """event: {"title","country","date","impact","forecast","previous","ts"}, impact is
     Low / Medium / High / Holiday. Decides which events get a red-folder alert."""
-    # TODO(human): decide what deserves a phone buzz (e.g. also Medium impact USD data).
-    return event["impact"] == "High"
+    if event["impact"] == "High":
+        return True
+    # Medium only for US data: the dollar is one side of forex, gold and US indices alike. Speeches are mostly noise.
+    return event["impact"] == "Medium" and event["country"] == "USD" and "Speaks" not in event["title"]
