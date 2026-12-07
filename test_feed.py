@@ -41,7 +41,7 @@ assert "gold" not in feed.channels_for("financialjuice", "Goldman Sachs upgrades
 assert feed.channels_for("financialjuice", "Goldman Sachs upgrades Apple") == ["all-headlines"]
 assert "central-banks" in feed.channels_for("financialjuice", "Fed's Powell says rates on hold")
 assert "central-banks" not in feed.channels_for("financialjuice", "FedEx shares jump")
-assert feed.channels_for("fxstreet", "anything") == ["analysis"]
+assert feed.channels_for("investinglive", "anything") == ["analysis"]
 assert feed.channels_for("fed", "anything") == ["central-banks"]
 
 # calendar currency filter

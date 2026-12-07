@@ -17,12 +17,11 @@ CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 FEEDS = {
     "financialjuice": "https://www.financialjuice.com/feed.ashx?xy=rss",
     "investinglive": "https://investinglive.com/feed/",
-    "fxstreet": "https://www.fxstreet.com/rss/news",
     "fed": "https://www.federalreserve.gov/feeds/press_all.xml",
 }
 
 # Where each non-FinancialJuice feed goes (FinancialJuice goes to all-headlines plus keyword channels).
-FEED_CHANNEL = {"investinglive": "analysis", "fxstreet": "analysis", "fed": "central-banks"}
+FEED_CHANNEL = {"investinglive": "analysis", "fed": "central-banks"}
 
 # A FinancialJuice headline lands in every channel here whose keywords match (whole words, any case).
 KEYWORDS = {
