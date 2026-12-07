@@ -339,7 +339,8 @@ def must_read_question(heads, picked, before=()):
               "the story bigger; of several that say the same, take one. "
               "If none qualifies, answer with the single word NONE.\n"
               "For each pick: the headline copied exactly as it stands above, alone on its own line, then the lines "
-              "below, each starting with its label in bold as written, and a blank line before the next pick.\n"
+              "below directly under each other, each starting with its label in bold as written. No blank lines, "
+              "except one between two picks.\n"
               "**What it means:** one plain sentence.\n" + config.AI_TAIL)
 
 
