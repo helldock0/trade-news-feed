@@ -255,11 +255,19 @@ AI_PROVIDERS = {
     # than 2000 tokens out: at its dearest hour that caps a note at about a quarter of a cent.
     # Cheapest: {"thinking": {"type": "disabled"}}. Most careful: {"reasoning_effort": "high"}.
     "deepseek": {"url": "https://api.deepseek.com/chat/completions",
-                 "extra": {"reasoning_effort": "low", "max_tokens": 2000}},
+                 "extra": {"reasoning_effort": "low", "max_tokens": 2000},
+                 "quick": {"thinking": {"type": "disabled"}, "max_tokens": 2000}},
     # A little thinking, and never more than 2000 tokens out: at $0.20 a million that caps a note at $0.0004.
     "openrouter": {"url": "https://openrouter.ai/api/v1/chat/completions",
-                   "extra": {"max_completion_tokens": 2000, "reasoning": {"effort": "low"}}},
+                   "extra": {"max_completion_tokens": 2000, "reasoning": {"effort": "low"}},
+                   "quick": {"max_completion_tokens": 2000, "reasoning": {"enabled": False}}},
 }
+
+# The jobs that are asked without thinking ("quick" above, in place of "extra"). Thinking is billed as output and
+# is most of what a call costs: measured 2026-12-08, a must-read call that answers NONE used 273 output tokens
+# with thinking and 2 without. The picker runs hundreds of times a day and nearly always answers NONE, and the TV
+# order is a simple ranking, so these two go without. Every note keeps its thinking. Names: "must-read", "tv".
+AI_QUICK = ["must-read", "tv"]
 
 # Who the notes are for and how they must sound. Every AI note is written under these rules.
 AI_STYLE = (

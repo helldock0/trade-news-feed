@@ -344,6 +344,18 @@ def must_read_question(heads, picked, before=()):
               "**What it means:** one plain sentence.\n" + config.AI_TAIL)
 
 
+def big_enough(text):
+    """A must-read answer without the picks it rates Small. The question asks for Medium and Big only, but a model
+    that is not thinking sometimes sends a Small one along. A pick starts at a line that has no bold label."""
+    picks = []
+    for line in text.split("\n"):
+        if not picks or line.strip() and not line.startswith("**"):
+            picks.append([])
+        picks[-1].append(line)
+    small = re.compile(r"\*\*How big:\*\*\W*small", re.I)
+    return "\n".join(line for pick in picks if not any(small.match(l) for l in pick) for line in pick).strip()
+
+
 def tv_question(recent, events, now):
     heads = "\n".join(f"- {title}" for ts, title, *_ in recent[-40:] if now - ts < 3600)
     return (f"Headlines from the last hour, oldest first:\n{heads or '- none'}\n\n"
@@ -432,11 +444,11 @@ def make_ask(keys):
     if not models:
         return None
 
-    def ask(question):
-        """(answer, model) from the first model that gives one, ("", "") when none does."""
+    def ask(question, quick=False):
+        """(answer, model) from the first model that gives one, ("", "") when none does. quick: without thinking."""
         for provider, model in models:
             where = config.AI_PROVIDERS[provider]
-            body = {"model": model, **where.get("extra", {}),
+            body = {"model": model, **where.get("quick" if quick and "quick" in where else "extra", {}),
                     "messages": [{"role": "system", "content": config.AI_STYLE}, {"role": "user", "content": question}]}
             req = urllib.request.Request(where["url"], data=json.dumps(body).encode(), headers={
                 "Authorization": f"Bearer {keys[provider]}", "Content-Type": "application/json"})
@@ -644,7 +656,9 @@ def run(state, now, get, post, ask=None):
 
     if ask:
         for channel, heading, question, if_silent, *links in jobs:  # links: only the must-read job brings them
-            text, model = ask(question)
+            text, model = ask(question, channel in config.AI_QUICK)
+            if channel == "must-read":
+                text = big_enough(text)
             if text.strip(" .").upper() == "NONE":  # the must-read picker found nothing worth a post
                 continue
             if text:
@@ -662,7 +676,7 @@ def run(state, now, get, post, ask=None):
     tv, latest = state.setdefault("tv", {}), state["recent"]
     if ask and config.TV and latest and latest[-1][1] != tv.get("last") and now - tv.get("asked", 0) >= config.TV_EVERY * 60:
         tv.update(asked=now, last=latest[-1][1])
-        answer = tv_order(ask(tv_question(latest, events, now))[0])
+        answer = tv_order(ask(tv_question(latest, events, now), "tv" in config.AI_QUICK)[0])
         if answer:  # an answer that names no channel leaves the wall as it is
             tv["order"], tv["why"] = answer
 

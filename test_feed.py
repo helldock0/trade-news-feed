@@ -225,7 +225,7 @@ assert "financialjuice" not in state["fails"]
 asked = []
 
 
-def fake_ask(question):
+def fake_ask(question, quick=False):
     asked.append(question)
     return "It means X.", "test/model"
 
@@ -242,7 +242,7 @@ assert "USD CPI y/y (forecast 1%, previous 2%)" in asked[1] and f"- {CPI} above"
 assert not notes(run(state, NOW + 600, cal, [], fake_ask))  # no result, no note; the online check is not repeated
 assert state["recent"] == [[NOW + 20, CPI, "https://x/1", "financialjuice"],
                            [NOW + 30, "Dollar jumps after CPI", "https://x/2", "financialjuice"]]
-silent = notes(run(old(), NOW + 300, cal, [(1, CPI, NOW + 20)], lambda q: ("", "")))
+silent = notes(run(old(), NOW + 300, cal, [(1, CPI, NOW + 20)], lambda q, quick=False: ("", "")))
 assert len(silent) == 1 and "no model answered" in silent[0][1], silent  # a note that fails is dropped, the check says so
 assert not notes(run(old(), NOW + 300, cal, [(1, CPI, NOW + 20)]))  # no key, no AI notes
 
@@ -283,7 +283,7 @@ assert f"- {CREDIT}" in asked[-1] and "what it measures" in asked[-1]
 # a long note goes out as two messages, split between lines and never inside one
 long_note = "\n".join(f"**Line {i}:** " + "x" * 80 for i in range(30))
 state = {**old(), "ai": config.AI_MODELS}
-sent = run(state, NOW, [], [(1, "Iran fires missiles", NOW - 30)], lambda q: (long_note, "test/model"))
+sent = run(state, NOW, [], [(1, "Iran fires missiles", NOW - 30)], lambda q, quick=False: (long_note, "test/model"))
 parts = [b["content"] for ch, b in sent if ch == "geopolitics" and "flags" not in b]
 assert len(parts) == 2 and all(len(p) <= 1900 for p in parts), parts
 assert "\n".join(parts) == f"🤖 **What it means**\n{long_note}\n-# AI note by test/model"
@@ -313,16 +313,31 @@ assert "- Gold rallies" in asked[-1] and "Expiries" not in asked[-1] and "Anythi
 assert "Your last picks" not in asked[-1] and state["picked"] == ["It means X."]
 assert not notes(run(state, NOW + 300, [], [(3, "Gold slips", NOW + 290)], fake_ask))  # five minutes on: it waits
 del asked[:]
-assert not notes(run(state, NOW + 600, [], [], lambda q: asked.append(q) or ("NONE.", "test/model")))
+assert not notes(run(state, NOW + 600, [], [], lambda q, quick=False: asked.append(q) or ("NONE.", "test/model")))
 assert len(asked) == 1 and "- Gold slips" in asked[0]  # asked, and nothing met the rule
 assert "already sent to the reader:\n- It means X." in asked[0] and state["picked"] == ["It means X."]  # it is told its last picks
 # a pick quotes its headline; the quote becomes the link to the source, and of two titles that overlap the longer wins
 assert feed.with_links('"Gold up" and "Gold up again".', {"Gold up": "https://a", "Gold up again": "https://b"}) \
     == '"[Gold up](<https://a>)" and "[Gold up again](<https://b>)".'
 state = {**old(), "ai": config.AI_MODELS}
-picks = notes(run(state, NOW, [], [(1, "Gold rallies", NOW - 30)], lambda q: ('"Gold rallies": it matters.', "test/model")))
+picks = notes(run(state, NOW, [], [(1, "Gold rallies", NOW - 30)], lambda q, quick=False: ('"Gold rallies": it matters.', "test/model")))
 assert picks == [("must-read", '🤖 **Must read**\n"[Gold rallies](<https://x/1>)": it matters.\n-# AI note by test/model')], picks
 assert state["picked"] == ['"Gold rallies": it matters.']  # remembered without the link
+# a pick the model itself rates Small is dropped; the picker is asked without thinking, a note with it
+two = "Tanker hit\n**What it means:** a.\n**How big:** Big. Gold.\n\nNvidia line\n**What it means:** b.\n**How big:** Small. Nothing new."
+assert feed.big_enough(two) == "Tanker hit\n**What it means:** a.\n**How big:** Big. Gold."
+assert feed.big_enough("Nvidia line\n**How big:** small") == "" and feed.big_enough("It means X.") == "It means X."
+config.AI_QUICK, modes = ["must-read", "tv"], []
+
+
+def modal(question, quick=False):
+    modes.append(quick)
+    return two, "test/model"
+
+
+sent = notes(run({**old(), "ai": config.AI_MODELS}, NOW, [], [(1, "Iran fires missiles", NOW - 30)], modal))
+assert modes == [False, True] and [ch for ch, _ in sent] == ["geopolitics", "must-read"], sent
+assert "Nvidia line" in sent[0][1] and sent[1][1] == f"🤖 **Must read**\n{feed.big_enough(two)}\n-# AI note by test/model"
 config.MUST_READ = ""
 
 # the desk's TV wall: the AI orders the channels at most every half hour, and only once news has come in;
@@ -332,13 +347,13 @@ assert feed.tv_order("1. Al Jazeera English\n2. bloomberg\nWhy: Hormuz attacks,\
     == (["Al Jazeera English", "Bloomberg", "DW News"], "Hormuz attacks, see DW News")
 assert feed.tv_order("I cannot say.") is None and feed.tv_order("") is None
 state, tv_asks = {**old(), "ai": config.AI_MODELS}, []
-tv_ask = lambda q: tv_asks.append(q) or ("DW News\nBloomberg\nWhy: test", "test/model")
+tv_ask = lambda q, quick=False: tv_asks.append(q) or ("DW News\nBloomberg\nWhy: test", "test/model")
 sent = run(state, NOW, [], [(1, "Dollar slips", NOW - 30)], tv_ask)
 assert [ch for ch, _ in sent] == ["all-headlines", "forex"] and len(tv_asks) == 1, sent
 assert "- Dollar slips" in tv_asks[0] and "- Bloomberg: markets" in tv_asks[0] and "own rule" not in tv_asks[0]
 assert (state["tv"]["order"], state["tv"]["why"]) == (["DW News", "Bloomberg", "Al Jazeera English"], "test")
 run(state, NOW + 1800, [], [], tv_ask)  # half an hour on, but nothing new: not asked
-run(state, NOW + 1920, [], [(2, "Dollar jumps", NOW + 1910)], lambda q: tv_asks.append(q) or ("No idea.", "test/model"))
+run(state, NOW + 1920, [], [(2, "Dollar jumps", NOW + 1910)], lambda q, quick=False: tv_asks.append(q) or ("No idea.", "test/model"))
 assert len(tv_asks) == 2 and state["tv"]["order"][0] == "DW News" and state["tv"]["asked"] == NOW + 1920
 config.TV_RULE = "Bloomberg first in New York hours."
 run(state, NOW + 2040, [], [(3, "Dollar flat", NOW + 2030)], tv_ask)  # two minutes on: it waits
@@ -438,18 +453,22 @@ def fake_urlopen(req, timeout=None):
     body = json.loads(req.data)
     calls.append(body["model"])
     assert body["messages"][0]["content"] == config.AI_STYLE
-    assert (req.full_url, req.get_header("Authorization"), body.get("slow")) in (("https://one/chat", "Bearer k1", None),
-                                                                                  ("https://two/chat", "Bearer k2", False))
+    assert (req.full_url, req.get_header("Authorization"), body.get("slow")) in (
+        ("https://one/chat", "Bearer k1", None), ("https://two/chat", "Bearer k2", False), ("https://two/chat", "Bearer k2", "no"))
+    calls.append(body.get("slow"))
     if body["model"] == "a:free":
         raise OSError("HTTP Error 429: Too Many Requests")
     return FakeReply({"choices": [{"message": {"content": " fine " if body["model"] == "b" else None}}]})
 
 
 feed.urllib.request.urlopen = fake_urlopen
-config.AI_PROVIDERS = {"one": {"url": "https://one/chat"}, "two": {"url": "https://two/chat", "extra": {"slow": False}},
+config.AI_PROVIDERS = {"one": {"url": "https://one/chat"},
+                       "two": {"url": "https://two/chat", "extra": {"slow": False}, "quick": {"slow": "no"}},
                        "three": {"url": "https://three/chat"}}
 config.AI_MODELS = [["three", "never asked: no key"], ["one", "a:free"], ["two", "b"]]
-assert feed.make_ask({"one": "k1", "two": "k2", "three": ""})("why?") == ("fine", "b") and calls == ["a:free", "b"]
+assert feed.make_ask({"one": "k1", "two": "k2", "three": ""})("why?") == ("fine", "b") and calls == ["a:free", None, "b", False]
+# asked quick, a provider sends its "quick" settings in place of "extra"; one that has none sends what it always does
+assert feed.make_ask({"one": "k1", "two": "k2"})("why?", quick=True) == ("fine", "b") and calls[4:] == ["a:free", None, "b", "no"]
 config.AI_MODELS = [["one", "a:free"], ["two", "c"]]
 assert feed.make_ask({"one": "k1", "two": "k2"})("why?") == ("", "")  # one fails, one answers with nothing
 assert feed.make_ask({"one": "", "two": None}) is None and feed.make_ask({}) is None  # no key, no AI notes
