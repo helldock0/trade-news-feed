@@ -122,17 +122,21 @@ NOTES = {
 # On OpenRouter, models ending in ":free" allow 50 requests a day (1,000 once the account has ever bought
 # $10 of credits), and a paid model only answers if the account has credits.
 AI_MODELS = [
-    ["openrouter", "deepseek/deepseek-v4.1-flash-1017"],
+    # First DeepSeek's own API, until the credit there is used up: it then answers "402 Insufficient Balance"
+    # and the next entry takes over by itself. Delete this line once that shows in the log every time.
+    ["deepseek", "deepseek-flash"],
+    ["openrouter", "deepseek/deepseek-v4.1-flash-1017"],  # the same model, about a tenth of the price
     ["openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    ["deepseek", "deepseek-flash"],  # the same DeepSeek model through DeepSeek's own door, for when OpenRouter is down
 ]
 
 # provider -> where the question is sent, and what else the request must carry.
 # A provider's key is read from <PROVIDER>_API_KEY: DEEPSEEK_API_KEY, OPENROUTER_API_KEY.
 AI_PROVIDERS = {
-    # DeepSeek thinks before it answers unless told not to, and bills that thinking as output. These notes are
-    # short, so it is off. For more careful notes at a higher price: {"reasoning_effort": "low"} or "high".
-    "deepseek": {"url": "https://api.deepseek.com/chat/completions", "extra": {"thinking": {"type": "disabled"}}},
+    # DeepSeek thinks before it answers and bills that thinking as output. A little thinking, and never more
+    # than 2000 tokens out: at its dearest hour that caps a note at about a quarter of a cent.
+    # Cheapest: {"thinking": {"type": "disabled"}}. Most careful: {"reasoning_effort": "high"}.
+    "deepseek": {"url": "https://api.deepseek.com/chat/completions",
+                 "extra": {"reasoning_effort": "low", "max_tokens": 2000}},
     # A little thinking, and never more than 2000 tokens out: at $0.20 a million that caps a note at $0.0004.
     "openrouter": {"url": "https://openrouter.ai/api/v1/chat/completions",
                    "extra": {"max_completion_tokens": 2000, "reasoning": {"effort": "low"}}},
