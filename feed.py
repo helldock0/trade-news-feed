@@ -299,12 +299,15 @@ def briefs_due(now, done):
     return due
 
 
+def events_ahead(events, now, hours):
+    return "\n".join(f"- {datetime.fromtimestamp(e['ts'], IST):%H:%M} {e['country']} {e['title']} ({e['impact']} impact)"
+                     for e in sorted(events, key=lambda e: e["ts"]) if e["impact"] in DOTS and 0 < e["ts"] - now <= hours * 3600)
+
+
 def session_question(name, about, recent, events, now):
     heads = "\n".join(f"- {title}" for ts, title, *_ in recent if now - ts < 8 * 3600)
-    ahead = "\n".join(f"- {datetime.fromtimestamp(e['ts'], IST):%H:%M} {e['country']} {e['title']} ({e['impact']} impact)"
-                      for e in sorted(events, key=lambda e: e["ts"]) if e["impact"] in DOTS and 0 < e["ts"] - now <= 8 * 3600)
     return (f"Headlines from the last 8 hours, oldest first:\n{heads or '- none'}\n\n"
-            f"Scheduled events in the next 8 hours, India time:\n{ahead or '- none'}\n\n"
+            f"Scheduled events in the next 8 hours, India time:\n{events_ahead(events, now, 8) or '- none'}\n\n"
             f"It is shortly before the {name}. About {about} only: at most three one-line bullets on what is driving it "
             "right now, most important first. Then one line starting with 'Watch:' that names the scheduled event or "
             "theme that matters most for it in this session. If no headline bears on it, say that in one line instead.")
@@ -319,6 +322,28 @@ def must_read_question(heads, picked):
               "For each pick: the headline copied exactly as it stands above, then two short sentences: what it means in plain words, and "
               "what it usually means for the US dollar, gold or US stock indices. "
               "If none meets the rule, answer with the single word NONE.")
+
+
+def tv_question(recent, events, now):
+    heads = "\n".join(f"- {title}" for ts, title, *_ in recent[-40:] if now - ts < 3600)
+    return (f"Headlines from the last hour, oldest first:\n{heads or '- none'}\n\n"
+            f"Scheduled events in the next 2 hours, India time:\n{events_ahead(events, now, 2) or '- none'}\n\n"
+            "The reader has these live TV news channels on one screen:\n"
+            + "\n".join(f"- {name}: {what}" for name, what in config.TV.items())
+            + (f"\n\nThe reader's own rule for the order:\n{config.TV_RULE}" if config.TV_RULE.strip() else "")
+            + "\n\nWhich of them is most likely showing what matters to the reader's markets right now? Answer with "
+              "the channel names only, one per line, the most useful first. Then one last line that starts with "
+              "'Why:' and has at most ten words.")
+
+
+def tv_order(text):
+    """An answer to tv_question as (config.TV's names, most useful first; the reason). None when it names no channel."""
+    body, _, why = text.partition("Why:")
+    at = {name: body.lower().find(name.lower()) for name in config.TV}
+    if max(at.values(), default=-1) < 0:
+        return None
+    # by where each name stands in the answer; a channel it left out keeps its place behind the others
+    return sorted(config.TV, key=lambda name: (at[name] < 0, at[name])), " ".join(why.split())[:80]
 
 
 # ---------- network ----------
@@ -608,6 +633,15 @@ def run(state, now, get, post, ask=None):
                     state["picked"] = (state.get("picked", []) + [" ".join(text.split())[:300]])[-6:]
             elif if_silent:
                 post(channel, {"content": f"🤖 {if_silent}"})
+
+    # The desk's TV wall reads state["tv"]: which channel most likely shows what matters now. Not a post.
+    # Asked again only once a new headline has come in, so a quiet weekend costs nothing.
+    tv, latest = state.setdefault("tv", {}), state["recent"]
+    if ask and config.TV and latest and latest[-1][1] != tv.get("last") and now - tv.get("asked", 0) >= config.TV_EVERY * 60:
+        tv.update(asked=now, last=latest[-1][1])
+        answer = tv_order(ask(tv_question(latest, events, now))[0])
+        if answer:  # an answer that names no channel leaves the wall as it is
+            tv["order"], tv["why"] = answer
 
 
 def main():

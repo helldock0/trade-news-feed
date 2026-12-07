@@ -23,6 +23,7 @@ assert note("Bank Holiday") == ""
 config.should_alert = lambda e: e["impact"] == "High"
 config.surprise = lambda actual, forecast: "above" if actual > forecast else "below" if actual < forecast else "in line"
 config.MUST_READ = ""  # their rule as well: off here, and set where the picker is tested
+config.TV, config.TV_RULE = {}, ""  # the same for the TV wall's channels and rule
 
 IST = feed.IST
 NOW = int(datetime(2026, 12, 7, 3, 0, tzinfo=IST).timestamp())  # Monday 03:00 IST, before the 06:00 briefing
@@ -311,6 +312,26 @@ picks = notes(run(state, NOW, [], [(1, "Gold rallies", NOW - 30)], lambda q: ('"
 assert picks == [("must-read", '🤖 **Must read**\n"[Gold rallies](<https://x/1>)": it matters.\n-# AI note by test/model')], picks
 assert state["picked"] == ['"Gold rallies": it matters.']  # remembered without the link
 config.MUST_READ = ""
+
+# the desk's TV wall: the AI orders the channels at most every half hour, and only once news has come in;
+# the order is kept in the state for the page, not posted; an answer that names no channel changes nothing
+config.TV = {"Bloomberg": "markets", "Al Jazeera English": "wars", "DW News": "Europe"}
+assert feed.tv_order("1. Al Jazeera English\n2. bloomberg\nWhy: Hormuz attacks,\n see DW News") \
+    == (["Al Jazeera English", "Bloomberg", "DW News"], "Hormuz attacks, see DW News")
+assert feed.tv_order("I cannot say.") is None and feed.tv_order("") is None
+state, tv_asks = {**old(), "ai": config.AI_MODELS}, []
+tv_ask = lambda q: tv_asks.append(q) or ("DW News\nBloomberg\nWhy: test", "test/model")
+sent = run(state, NOW, [], [(1, "Dollar slips", NOW - 30)], tv_ask)
+assert [ch for ch, _ in sent] == ["all-headlines", "forex"] and len(tv_asks) == 1, sent
+assert "- Dollar slips" in tv_asks[0] and "- Bloomberg: markets" in tv_asks[0] and "own rule" not in tv_asks[0]
+assert (state["tv"]["order"], state["tv"]["why"]) == (["DW News", "Bloomberg", "Al Jazeera English"], "test")
+run(state, NOW + 1800, [], [], tv_ask)  # half an hour on, but nothing new: not asked
+run(state, NOW + 1920, [], [(2, "Dollar jumps", NOW + 1910)], lambda q: tv_asks.append(q) or ("No idea.", "test/model"))
+assert len(tv_asks) == 2 and state["tv"]["order"][0] == "DW News" and state["tv"]["asked"] == NOW + 1920
+config.TV_RULE = "Bloomberg first in New York hours."
+run(state, NOW + 2040, [], [(3, "Dollar flat", NOW + 2030)], tv_ask)  # two minutes on: it waits
+assert len(tv_asks) == 2 and "own rule for the order:\nBloomberg first" in feed.tv_question(state["recent"], [], NOW)
+config.TV, config.TV_RULE = {}, ""
 
 # RSS 1.0: namespaced items, ISO dates
 rdf = (b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" '

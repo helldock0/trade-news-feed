@@ -207,6 +207,19 @@ MUST_READ = (
     "one more line on a story that is already running, routine company news, analyst ratings, and LIVE or WATCH notices."
 )
 
+# The desk's TV wall (desk/terminal.html): the AI puts the channel that most likely shows what matters right now
+# first, and the page moves its tiles to match. name -> what the channel is good at. The names must be the ones
+# in the page's CHANNELS list. An empty TV ({}) switches this off.
+TV = {
+    "Bloomberg": "markets and business: the Fed, US economic data, stocks, the dollar, gold",
+    "Euronews": "Europe: the EU, the ECB, European politics, the war in Ukraine",
+    "Al Jazeera English": "the Middle East and other conflicts, oil and shipping routes, world politics",
+    "DW News": "Germany and Europe, Russia and Ukraine, world politics",
+}
+TV_EVERY = 30  # minutes between two looks at the order; nothing is asked while no new headline has come in
+# TODO(human): your own rule for the order, in plain English. While it is empty the AI judges alone.
+TV_RULE = ""
+
 # AI notes: an explanation after each red-folder result, a morning brief, a few lines on the week, and AI_CHANNELS.
 # Each entry is [provider, model]. They are tried in order and the first that answers wins. An entry whose
 # provider has no key is skipped; with no key at all, or an empty list, there are no AI notes.
