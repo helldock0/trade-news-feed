@@ -54,7 +54,7 @@ def local(tag):
 
 
 def parse_rss(data):
-    """Items of an RSS 2.0 feed or an RSS 1.0 one (the RBA): same idea, other namespaces and date format."""
+    """Items of an RSS 2.0 feed or an RSS 1.0 one: same idea, other namespaces and date format."""
     out = []
     for it in ET.fromstring(data).iter():
         if local(it.tag) != "item":
@@ -246,7 +246,7 @@ def brief_question(recent, events, now):
 # ---------- network ----------
 
 def fetch(url):
-    # the RBA refuses a request that does not say what it accepts
+    # some sites refuse a request that does not say what it accepts
     req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9",
                                                "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8"})
     with urllib.request.urlopen(req, timeout=20) as r:

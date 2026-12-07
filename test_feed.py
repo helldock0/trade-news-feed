@@ -223,7 +223,7 @@ week_notes = notes(run(state, SAT, [], [], fake_ask))
 assert [text.split("\n")[0] for _, text in week_notes] == ["🤖 **Overnight brief**", "🤖 **The week in short**"], week_notes
 assert f"• {CPI} **above**" in asked[1] and state["recent"] == [] and "- none" in asked[0]
 
-# RSS 1.0, as the RBA sends it: namespaced items, ISO dates
+# RSS 1.0: namespaced items, ISO dates
 rdf = (b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" '
        b'xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><items/></channel><item rdf:about="https://b/1">'
        b"<title> Rate held </title><link>https://b/1</link><dc:date>2026-12-07T10:00:00+11:00</dc:date></item></rdf:RDF>")
@@ -248,10 +248,11 @@ def counting(url):
 state, sent = {"seen": ["old"], "known": [s for s in config.FEEDS if s != "ecb"]}, []
 for minute in range(6):
     feed.run(state, NOW + minute * 60, counting, lambda ch, body: sent.append((ch, body)))
-assert reads.count(config.FEEDS["financialjuice"]) == 3 and reads.count(config.FEEDS["ecb"]) == 2, reads
+count = lambda name: reads.count(config.FEEDS[name])
+assert (count("financialjuice"), count("investinglive"), count("ecb")) == (3, 2, 1), reads  # every 2, 5 and 30 minutes
 assert sent == [] and "e1" in state["seen"] and "ecb" in state["known"]  # the backlog of a new feed is not posted
 later = b"<rss><channel><item><title>Lagarde: Speech</title><link>https://e/2</link><guid>e2</guid></item></channel></rss>"
-sent = run(state, NOW + 600, extra={config.FEEDS["ecb"]: later})
+sent = run(state, NOW + 1800, extra={config.FEEDS["ecb"]: later})
 assert sent == [("central-banks", {"content": "• [ECB: Lagarde: Speech](<https://e/2>)", "flags": 4})], sent
 
 # feeds that refuse GitHub's servers are not asked from there

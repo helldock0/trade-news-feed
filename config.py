@@ -22,26 +22,27 @@ FEEDS = {
     "fed_speeches": "https://www.federalreserve.gov/feeds/speeches.xml",
     "ecb": "https://www.ecb.europa.eu/rss/press.html",
     "boe": "https://www.bankofengland.co.uk/rss/news",
-    "rba": "https://www.rba.gov.au/rss/rss-cb-media-releases.xml",
 }
 
 # Feeds that refuse GitHub's servers (HTTP 403) but answer a home line. They are skipped while the feed runs
 # on GitHub Actions and read once it runs at home, on the Pi.
-# (The Bank of Canada's feed is left out altogether: it refuses scripts from GitHub and, most times, from home.)
+# (The Bank of Canada's and the RBA's feeds are left out altogether: both refuse scripts, from GitHub and,
+# after a first few reads, from home too.)
 HOME_ONLY = {"fxstreet"}
 
 # Minutes between two reads of a feed; feeds not listed are read every 5 minutes (the calendar every hour).
 # FinancialJuice blocks an address that reads its feed twice within about a minute: never go below 2 there,
-# and let nothing else on the home line read that feed.
-FEED_EVERY = {"financialjuice": 2}
+# and let nothing else on the home line read that feed. The central banks publish a few items a day at most,
+# so half an hour is polite and plenty.
+FEED_EVERY = {"financialjuice": 2, "fed": 30, "fed_speeches": 30, "ecb": 30, "boe": 30}
 
 # Feeds that always go to one channel. A feed not listed here is sorted by KEYWORDS below: FinancialJuice also
 # goes to all-headlines every time, any other such feed goes to analysis when no keyword matches.
 FEED_CHANNEL = {"investinglive": "analysis", "fed": "central-banks", "fed_speeches": "central-banks",
-                "ecb": "central-banks", "boe": "central-banks", "rba": "central-banks"}
+                "ecb": "central-banks", "boe": "central-banks"}
 
 # Put in front of a feed's headlines, for feeds whose headlines do not say who is speaking.
-FEED_LABEL = {"fed_speeches": "Fed speech", "ecb": "ECB", "boe": "BoE", "rba": "RBA"}
+FEED_LABEL = {"fed_speeches": "Fed speech", "ecb": "ECB", "boe": "BoE"}
 
 # A red-folder result normally comes from a FinancialJuice headline. When there is none five minutes after the
 # event, this calendar is asked for the same minute and country. currency -> how its country names start there.
