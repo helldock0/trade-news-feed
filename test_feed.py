@@ -265,7 +265,11 @@ geo = notes(run(state, NOW, [], [(1, "Iran fires missiles", NOW - 30)], fake_ask
 assert [ch for ch, _ in geo] == ["geopolitics"] and "- Iran fires missiles" in asked[-1], geo
 assert not notes(run(state, NOW + 600, [], [(2, "Israel answers", NOW + 590)], fake_ask))  # ten minutes on: it waits
 geo = notes(run(state, NOW + 1800, [], [], fake_ask))  # half an hour on: the waiting headline gets its note
-assert [ch for ch, _ in geo] == ["geopolitics"] and "- Israel answers" in asked[-1] and "Iran" not in asked[-1], asked[-1]
+assert [ch for ch, _ in geo] == ["geopolitics"], geo
+# ... with the channel's earlier headline as background, the story so far, and every note in the labelled layout
+q = asked[-1]
+assert q.index("background only") < q.index("- Iran fires missiles") < q.index("New headlines") < q.index("- Israel answers"), q
+assert all(label in q for label in ("**What happened:**", "**Background:**", "**How big:**", "**Usually means:**", "**Watch next:**")), q
 assert not notes(run(state, NOW + 3600, [], [], fake_ask))  # nothing new, no note
 
 # each channel's note is asked in its own way: speakers one by one, numbers explained

@@ -266,8 +266,8 @@ def results_question(events, results):
             + "\n".join(f"- {e['country']} {e['title']} (forecast {e['forecast'] or '-'}, previous {e['previous'] or '-'})"
                         for e in near)
             + "\nResults:\n" + "\n".join(f"- {r['title']} {result_note(r['title'])}".rstrip() for r in results)
-            + "\n\nIn at most three short sentences: what the numbers say, and what that usually means "
-              "for the US dollar, gold and US stock indices.")
+            + "\n\n" + config.AI_LINES
+            + "**What happened:** what the numbers say against their forecasts, in one sentence.\n" + config.AI_TAIL)
 
 
 def brief_question(recent, events, now):
@@ -276,14 +276,28 @@ def brief_question(recent, events, now):
                       for e in todays_events(events, now))
     return (f"Headlines from the last 12 hours, oldest first:\n{heads or '- none'}\n\n"
             f"Today's scheduled events, India time:\n{today or '- none'}\n\n"
-            "Write the overnight brief: at most five one-line bullets, most important first. Then one line "
-            "starting with 'Today:' that names the one or two scheduled events that matter most, and why.")
+            "Write the overnight brief. " + config.AI_LINES
+            + "**Overnight:** under this label at most five one-line bullets, most important first, each ending with "
+              "(small), (medium) or (big) for the reader's markets.\n"
+              "**Background:** one sentence on the theme that ties them together.\n"
+              "**Watch next:** the one or two scheduled events today that matter most, and why.")
 
 
-def topic_question(channel, heads):
-    return (f"New headlines in the {channel} channel, oldest first:\n" + "\n".join(f"- {t}" for t in heads) + "\n\n"
-            + config.AI_ASKS.get(channel, "In at most three short sentences: what is going on, and what it usually means "
-                                          "for the US dollar, gold and US stock indices."))
+def earlier(recent, heads, channel=None, n=20):
+    """The last n headlines that came before the ones a note is about: the story so far. Those of its channel
+    when one is named, otherwise all but the routine ones."""
+    return [title for _, title, _, src in recent if title not in heads
+            and (channel in channels_for(src, title) if channel else not matches(config.ROUTINE, title))][-n:]
+
+
+def so_far(before):
+    return "Earlier headlines, as background only, oldest first:\n" + "\n".join(f"- {t}" for t in before) + "\n\n" if before else ""
+
+
+def topic_question(channel, heads, before=()):
+    return (so_far(before) + f"New headlines in the {channel} channel, oldest first:\n" + "\n".join(f"- {t}" for t in heads) + "\n\n"
+            + config.AI_ASKS.get(channel, config.AI_LINES + "**What happened:** one plain sentence that covers the new headlines.\n"
+                                 + config.AI_TAIL))
 
 
 def briefs_due(now, done):
@@ -308,20 +322,25 @@ def session_question(name, about, recent, events, now):
     heads = "\n".join(f"- {title}" for ts, title, *_ in recent if now - ts < 8 * 3600)
     return (f"Headlines from the last 8 hours, oldest first:\n{heads or '- none'}\n\n"
             f"Scheduled events in the next 8 hours, India time:\n{events_ahead(events, now, 8) or '- none'}\n\n"
-            f"It is shortly before the {name}. About {about} only: at most three one-line bullets on what is driving it "
-            "right now, most important first. Then one line starting with 'Watch:' that names the scheduled event or "
-            "theme that matters most for it in this session. If no headline bears on it, say that in one line instead.")
+            f"It is shortly before the {name}. About {about} only. " + config.AI_LINES
+            + "**Driving it:** under this label at most three one-line bullets on what is driving it right now, most "
+              "important first, each ending with (small), (medium) or (big).\n"
+              "**Background:** one sentence on the bigger picture behind them.\n"
+              "**Watch next:** the scheduled event or theme that matters most for it in this session.\n"
+              "If no headline bears on it, say that in one line instead.")
 
 
-def must_read_question(heads, picked):
-    return ("New headlines, oldest first:\n" + "\n".join(f"- {t}" for t in heads)
+def must_read_question(heads, picked, before=()):
+    return (so_far(before) + "New headlines, oldest first:\n" + "\n".join(f"- {t}" for t in heads)
             + f"\n\nThe reader's rule for what is a must-read:\n{config.MUST_READ}\n\n"
             + ("Your last picks, already sent to the reader:\n" + "\n".join(f"- {p}" for p in picked) + "\n\n" if picked else "")
-            + "Pick at most three of the new headlines that meet the rule. Most headlines do not. Leave out a story you "
-              "already sent unless the new headline changes it, and take only one of several that say the same. "
-              "For each pick: the headline copied exactly as it stands above, then two short sentences: what it means in plain words, and "
-              "what it usually means for the US dollar, gold or US stock indices. "
-              "If none meets the rule, answer with the single word NONE.")
+            + "Pick at most two of the new headlines: those that meet the rule and that you would rate Medium or Big. "
+              "Most headlines are neither. One more line on a story you already sent is not a pick, unless it makes "
+              "the story bigger; of several that say the same, take one. "
+              "If none qualifies, answer with the single word NONE.\n"
+              "For each pick: the headline copied exactly as it stands above, alone on its own line, then the lines "
+              "below, each starting with its label in bold as written, and a blank line before the next pick.\n"
+              "**What it means:** one plain sentence.\n" + config.AI_TAIL)
 
 
 def tv_question(recent, events, now):
@@ -535,7 +554,8 @@ def run(state, now, get, post, ask=None):
                 post("calendar", {"content": text})
             if results:
                 jobs.append(("calendar", "The week in short", "This week's red-folder results, by day:\n" + "\n".join(lines[1:])
-                             + "\n\nIn at most five short sentences: the theme of the week, and which numbers surprised.", ""))
+                             + "\n\n" + config.AI_LINES + "**Theme:** the theme of the week, in one sentence.\n"
+                               "**Surprises:** the numbers that surprised most, and which way.\n" + config.AI_TAIL, ""))
             state["reviewed"] = week
             results.clear()
 
@@ -600,7 +620,8 @@ def run(state, now, get, post, ask=None):
         # a red-folder result has its note in red-folder already
         pending.setdefault(ch, []).extend(it["title"] for it in by_channel.get(ch, []) if "red-folder" not in it["channels"])
         if pending[ch] and now - noted.get(ch, 0) >= every * 60:
-            jobs.append((ch, "What it means", topic_question(ch, pending.pop(ch)[-30:]), ""))
+            heads = pending.pop(ch)[-30:]
+            jobs.append((ch, "What it means", topic_question(ch, heads, earlier(state["recent"], heads, ch)), ""))
             noted[ch] = now
 
     if config.MUST_READ.strip():  # the picker reads every new FinancialJuice line but the routine ones
@@ -610,7 +631,8 @@ def run(state, now, get, post, ask=None):
             heads = pending.pop("must-read")[-60:]
             # no headlines are posted in must-read, so a pick carries the link to its source itself
             sources = {title: link for _, title, link, _ in state["recent"] if title in heads}
-            jobs.append(("must-read", "Must read", must_read_question(heads, state.get("picked", [])), "", sources))
+            jobs.append(("must-read", "Must read",
+                         must_read_question(heads, state.get("picked", []), earlier(state["recent"], heads)), "", sources))
             noted["must-read"] = now
 
     briefed = state.setdefault("session_briefed", {})  # note in config.BRIEFS -> the day it was last written
