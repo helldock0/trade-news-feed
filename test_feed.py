@@ -314,15 +314,21 @@ class FakeReply:
 def fake_urlopen(req, timeout=None):
     body = json.loads(req.data)
     calls.append(body["model"])
-    assert req.get_header("Authorization") == "Bearer k" and body["messages"][0]["content"] == config.AI_STYLE
+    assert body["messages"][0]["content"] == config.AI_STYLE
+    assert (req.full_url, req.get_header("Authorization"), body.get("slow")) in (("https://one/chat", "Bearer k1", None),
+                                                                                  ("https://two/chat", "Bearer k2", False))
     if body["model"] == "a:free":
         raise OSError("HTTP Error 429: Too Many Requests")
     return FakeReply({"choices": [{"message": {"content": " fine " if body["model"] == "b" else None}}]})
 
 
-feed.urllib.request.urlopen, config.AI_MODELS = fake_urlopen, ["a:free", "b"]
-assert feed.make_ask("k")("why?") == ("fine", "b") and calls == ["a:free", "b"]
-config.AI_MODELS = ["a:free", "c"]
-assert feed.make_ask("k")("why?") == ("", "")  # one fails, one answers with nothing
+feed.urllib.request.urlopen = fake_urlopen
+config.AI_PROVIDERS = {"one": {"url": "https://one/chat"}, "two": {"url": "https://two/chat", "extra": {"slow": False}},
+                       "three": {"url": "https://three/chat"}}
+config.AI_MODELS = [["three", "never asked: no key"], ["one", "a:free"], ["two", "b"]]
+assert feed.make_ask({"one": "k1", "two": "k2", "three": ""})("why?") == ("fine", "b") and calls == ["a:free", "b"]
+config.AI_MODELS = [["one", "a:free"], ["two", "c"]]
+assert feed.make_ask({"one": "k1", "two": "k2"})("why?") == ("", "")  # one fails, one answers with nothing
+assert feed.make_ask({"one": "", "two": None}) is None and feed.make_ask({}) is None  # no key, no AI notes
 
 print("all tests passed")

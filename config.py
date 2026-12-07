@@ -116,11 +116,26 @@ NOTES = {
     "OPEC": "Oil producers meet. Moves oil, and through oil the Canadian dollar.",
 }
 
-# AI notes through OpenRouter: an explanation after each red-folder result, a morning brief, and a few lines
-# on the week. Models are tried in order and the first that answers wins; an empty list turns AI notes off.
-# Needs the repo secret OPENROUTER_API_KEY. Models ending in ":free" allow 50 requests a day (1,000 once the
-# account has ever bought $10 of credits). A paid backup only answers if the account has credits.
-AI_MODELS = ["nvidia/nemotron-3-ultra-550b-a55b:free", "anthropic/claude-haiku-5.5"]
+# AI notes: an explanation after each red-folder result, a morning brief, and a few lines on the week.
+# Each entry is [provider, model]. They are tried in order and the first that answers wins. An entry whose
+# provider has no key is skipped; with no key at all, or an empty list, there are no AI notes.
+# On OpenRouter, models ending in ":free" allow 50 requests a day (1,000 once the account has ever bought
+# $10 of credits), and a paid model only answers if the account has credits.
+AI_MODELS = [
+    ["deepseek", "deepseek-flash"],
+    ["openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free"],
+    ["openrouter", "anthropic/claude-haiku-5.5"],
+]
+
+# provider -> where the question is sent, and what else the request must carry.
+# A provider's key is read from <PROVIDER>_API_KEY: DEEPSEEK_API_KEY, OPENROUTER_API_KEY.
+AI_PROVIDERS = {
+    # DeepSeek thinks before it answers unless told not to, and bills that thinking as output. These notes are
+    # short, so it is off. For more careful notes at a higher price: {"reasoning_effort": "low"} or "high".
+    "deepseek": {"url": "https://api.deepseek.com/chat/completions", "extra": {"thinking": {"type": "disabled"}}},
+    # room for a model that thinks first
+    "openrouter": {"url": "https://openrouter.ai/api/v1/chat/completions", "extra": {"max_completion_tokens": 2000}},
+}
 
 # Who the notes are for and how they must sound. Every AI note is written under these rules.
 AI_STYLE = (

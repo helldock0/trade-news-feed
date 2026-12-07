@@ -16,7 +16,6 @@ import config
 
 IST = timezone(timedelta(hours=5, minutes=30))
 API = "https://discord.com/api/v10"
-OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
 CFTC = "https://publicreporting.cftc.gov/resource/6dca-aqww.json"  # the weekly "legacy" report, futures only
 BOT_UA = "DiscordBot (https://github.com/helldock0/trade-news-feed, 1.0)"
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -303,14 +302,20 @@ def dry_post(channel, body):
     print(json.dumps(body, ensure_ascii=False, indent=1))
 
 
-def make_ask(key):
+def make_ask(keys):
+    """keys: provider -> API key. Returns ask(question), or None when no model in config.AI_MODELS has a key."""
+    models = [(provider, model) for provider, model in config.AI_MODELS if keys.get(provider)]
+    if not models:
+        return None
+
     def ask(question):
-        """(answer, model) from the first model in config.AI_MODELS that gives one, ("", "") when none does."""
-        for model in config.AI_MODELS:
-            body = {"model": model, "max_completion_tokens": 2000,  # room for a reasoning model to think first
+        """(answer, model) from the first model that gives one, ("", "") when none does."""
+        for provider, model in models:
+            where = config.AI_PROVIDERS[provider]
+            body = {"model": model, **where.get("extra", {}),
                     "messages": [{"role": "system", "content": config.AI_STYLE}, {"role": "user", "content": question}]}
-            req = urllib.request.Request(OPENROUTER, data=json.dumps(body).encode(),
-                                         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            req = urllib.request.Request(where["url"], data=json.dumps(body).encode(), headers={
+                "Authorization": f"Bearer {keys[provider]}", "Content-Type": "application/json"})
             try:
                 with urllib.request.urlopen(req, timeout=45) as r:
                     text = (json.loads(r.read())["choices"][0]["message"]["content"] or "").strip()
@@ -506,9 +511,9 @@ def main():
     except (OSError, ValueError):
         state = {}
     post = dry_post if dry else Discord(token).post
-    key = os.environ.get("OPENROUTER_API_KEY")
+    keys = {provider: os.environ.get(f"{provider.upper()}_API_KEY") for provider in config.AI_PROVIDERS}
     try:
-        run(state, int(time.time()), fetch, post, make_ask(key) if key and config.AI_MODELS else None)
+        run(state, int(time.time()), fetch, post, make_ask(keys))
     finally:
         if not dry:
             # written beside the file, then swapped in: the desk's pages read state.json while the feed runs,
