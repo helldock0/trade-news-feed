@@ -10,8 +10,9 @@ cd "$(dirname "$0")/.." || exit 1
 exec 9> "$HOME/.trade-feed.lock"
 flock -n 9 || exit 0
 
-# the desk's pages read state.json from this small server; start it again if it is not running
-pgrep -f "pi/serve.py" > /dev/null || setsid python3 pi/serve.py 8771 > /dev/null 2>&1 9>&- &
+# The desk's pages read state.json from this small server; start it again when nothing listens on its port.
+# (Asking the port, not the process list: any command that merely mentions the script would look like the server.)
+ss -ltnH "sport = :8771" | grep -q . || setsid python3 pi/serve.py 8771 > /dev/null 2>&1 9>&- &
 
 set -a
 . "$HOME/.trade-feed-env"
