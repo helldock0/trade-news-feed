@@ -70,6 +70,18 @@ assert "central-banks" in feed.channels_for("financialjuice", "Fed's Powell says
 assert "central-banks" not in feed.channels_for("financialjuice", "FedEx shares jump")
 assert feed.channels_for("investinglive", "anything") == ["analysis"]
 assert feed.channels_for("fed", "anything") == ["central-banks"]
+# routine headlines get their own channel and skip the topic channels (real headlines of 2026-12-07)
+assert feed.channels_for("financialjuice", "Tuesday FX Options Expiries") == ["all-headlines", "fx-options"]
+assert feed.channels_for("financialjuice", "US Treasury Latest Biweekly Purchases") == ["all-headlines", "bond-auctions"]
+assert feed.channels_for("financialjuice", "US 10-Year Note Auction High Yield Actual 4.175%") == ["all-headlines", "bond-auctions"]
+# oil settles go to energy, not indices; stock futures still go to indices
+assert feed.channels_for("financialjuice", "NYMEX WTI crude Jan. futures settle at $81.59 a barrel") == ["all-headlines", "energy"]
+assert feed.channels_for("financialjuice", "NYMEX Nat Gas Jan. futures settle at $3.4770/MMBtu") == ["all-headlines", "energy"]
+assert feed.channels_for("financialjuice", "US stock index futures slip") == ["all-headlines", "indices"]
+assert feed.channels_for("financialjuice", "UKMTO: LNG tanker struck by an unknown projectile while transiting the Strait of Hormuz") \
+    == ["all-headlines", "energy", "geopolitics"]
+assert feed.channels_for("financialjuice", "JD Vance on Iran: Not in stage of major combat operations") == ["all-headlines", "geopolitics"]
+assert "geopolitics" not in feed.channels_for("financialjuice", "Fed's Warsh warns on inflation")  # "war" is a whole word
 
 # calendar currency filter
 raw = [cal_event("A", "USD", "High", NOW), cal_event("B", "CNY", "High", NOW), cal_event("C", "All", "Low", NOW)]
@@ -222,6 +234,15 @@ del asked[:]
 week_notes = notes(run(state, SAT, [], [], fake_ask))
 assert [text.split("\n")[0] for _, text in week_notes] == ["🤖 **Overnight brief**", "🤖 **The week in short**"], week_notes
 assert f"• {CPI} **above**" in asked[1] and state["recent"] == [] and "- none" in asked[0]
+
+# topic channels: one AI note per channel at most every half hour, covering what came in meanwhile
+state = {**old(), "ai": config.AI_MODELS}
+geo = notes(run(state, NOW, [], [(1, "Iran fires missiles", NOW - 30)], fake_ask))
+assert [ch for ch, _ in geo] == ["geopolitics"] and "- Iran fires missiles" in asked[-1], geo
+assert not notes(run(state, NOW + 600, [], [(2, "Israel answers", NOW + 590)], fake_ask))  # ten minutes on: it waits
+geo = notes(run(state, NOW + 1800, [], [], fake_ask))  # half an hour on: the waiting headline gets its note
+assert [ch for ch, _ in geo] == ["geopolitics"] and "- Israel answers" in asked[-1] and "Iran" not in asked[-1], asked[-1]
+assert not notes(run(state, NOW + 3600, [], [], fake_ask))  # nothing new, no note
 
 # RSS 1.0: namespaced items, ISO dates
 rdf = (b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" '

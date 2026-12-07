@@ -7,7 +7,8 @@ GUILD_ID = "1579468168232050740"
 # category name -> text channels created inside it
 CHANNELS = {
     "CALENDAR": ["calendar", "red-folder"],
-    "NEWS": ["all-headlines", "forex", "gold", "indices", "central-banks", "analysis"],
+    "NEWS": ["all-headlines", "forex", "gold", "indices", "central-banks", "energy", "geopolitics", "analysis"],
+    "ROUTINE": ["fx-options", "bond-auctions"],
 }
 
 CURRENCIES = {"USD", "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "All"}
@@ -36,7 +37,7 @@ HOME_ONLY = {"fxstreet"}
 # so half an hour is polite and plenty.
 FEED_EVERY = {"financialjuice": 2, "fed": 30, "fed_speeches": 30, "ecb": 30, "boe": 30}
 
-# Feeds that always go to one channel. A feed not listed here is sorted by KEYWORDS below: FinancialJuice also
+# Feeds that always go to one channel. A feed not listed here is sorted by ROUTINE and KEYWORDS below: FinancialJuice also
 # goes to all-headlines every time, any other such feed goes to analysis when no keyword matches.
 FEED_CHANNEL = {"investinglive": "analysis", "fed": "central-banks", "fed_speeches": "central-banks",
                 "ecb": "central-banks", "boe": "central-banks"}
@@ -59,6 +60,14 @@ POSITIONING = {
     "Gold": "GOLD - ", "S&P 500": "E-MINI S&P 500 -", "Nasdaq 100": "NASDAQ MINI",
 }
 
+# Fixed-format headlines that come every day, where the numbers are the whole story. A headline matching one
+# of these goes to that channel only (FinancialJuice's also to all-headlines), never to the topic channels in
+# KEYWORDS: "Tuesday FX Options Expiries" says "FX" but is not forex news. Whole words, any case.
+ROUTINE = {
+    "fx-options": ["option expiries", "options expiries", "option expiry", "options expiry"],
+    "bond-auctions": ["auction", "auctions", "bid-to-cover", "buyback", "buybacks", "biweekly purchases"],
+}
+
 # A FinancialJuice headline lands in every channel here whose keywords match (whole words, any case).
 KEYWORDS = {
     "forex": [
@@ -73,7 +82,24 @@ KEYWORDS = {
     ],
     "indices": [
         "Nasdaq", "S&P 500", "Dow", "Wall Street", "stocks", "equities", "earnings",
-        "futures", "NAS100", "US30", "SPX", "VIX", "tech stocks", "rally", "selloff", "sell-off",
+        # not plain "futures": "NYMEX WTI crude futures settle" is oil, not indices
+        "stock futures", "equity futures", "index futures", "S&P futures",
+        "NAS100", "US30", "SPX", "VIX", "tech stocks", "rally", "selloff", "sell-off",
+    ],
+    "energy": [
+        "oil", "crude", "WTI", "Brent", "OPEC", "natural gas", "nat gas", "gasoline", "diesel", "heating oil",
+        "LNG", "barrel", "barrels", "refinery", "refineries", "distillates", "EIA", "rig count", "Baker Hughes",
+    ],
+    # the desk's Geopolitics panel (desk\terminal.html, GEO_STEMS) as whole words, minus oil, crude and OPEC,
+    # which have the energy channel here
+    "geopolitics": [
+        "Iran", "Iranian", "Israel", "Israeli", "Gaza", "Hamas", "Hezbollah", "Houthi", "Houthis", "Hormuz",
+        "Red Sea", "Syria", "Syrian", "Yemen", "Lebanon", "Ukraine", "Ukrainian", "Russia", "Russian", "Kremlin",
+        "Putin", "NATO", "Taiwan", "North Korea", "tariff", "tariffs", "sanction", "sanctions", "embargo",
+        "blockade", "missile", "missiles", "drone", "drones", "airstrike", "airstrikes", "air strike", "air strikes",
+        "attack", "attacks", "attacked", "troop", "troops", "military", "nuclear", "invasion", "invade", "invaded",
+        "ceasefire", "cease-fire", "truce", "geopolitical", "geopolitics", "tanker", "tankers", "war", "wars",
+        "export controls",
     ],
     "central-banks": [
         "Fed", "FOMC", "Powell", "Federal Reserve", "ECB", "Lagarde", "BoE", "Bank of England",
@@ -117,7 +143,11 @@ NOTES = {
     "OPEC": "Oil producers meet. Moves oil, and through oil the Canadian dollar.",
 }
 
-# AI notes: an explanation after each red-folder result, a morning brief, and a few lines on the week.
+# Topic channels that get an AI note on their new headlines: channel -> minutes between two notes there.
+# A burst of headlines (a speech, a war update) waits and gets one note, not ten.
+AI_CHANNELS = {"geopolitics": 30, "central-banks": 30}
+
+# AI notes: an explanation after each red-folder result, a morning brief, a few lines on the week, and AI_CHANNELS.
 # Each entry is [provider, model]. They are tried in order and the first that answers wins. An entry whose
 # provider has no key is skipped; with no key at all, or an empty list, there are no AI notes.
 # On OpenRouter, models ending in ":free" allow 50 requests a day (1,000 once the account has ever bought

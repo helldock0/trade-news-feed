@@ -89,11 +89,15 @@ def parse_results(data):
     return out
 
 
+def matches(groups, title):
+    return [ch for ch, kws in groups.items()
+            if any(re.search(rf"(?<!\w){re.escape(k)}(?!\w)", title, re.I) for k in kws)]
+
+
 def channels_for(src, title):
     if src in config.FEED_CHANNEL:
         return [config.FEED_CHANNEL[src]]
-    hits = [ch for ch, kws in config.KEYWORDS.items()
-            if any(re.search(rf"(?<!\w){re.escape(k)}(?!\w)", title, re.I) for k in kws)]
+    hits = matches(config.ROUTINE, title) or matches(config.KEYWORDS, title)  # a routine headline skips the topic channels
     return ["all-headlines"] + hits if src == "financialjuice" else hits or ["analysis"]
 
 
@@ -241,6 +245,12 @@ def brief_question(recent, events, now):
             f"Today's scheduled events, India time:\n{today or '- none'}\n\n"
             "Write the overnight brief: at most five one-line bullets, most important first. Then one line "
             "starting with 'Today:' that names the one or two scheduled events that matter most, and why.")
+
+
+def topic_question(channel, heads):
+    return (f"New headlines in the {channel} channel, oldest first:\n" + "\n".join(f"- {t}" for t in heads)
+            + "\n\nIn at most three short sentences: what is going on, and what it usually means "
+              "for the US dollar, gold and US stock indices.")
 
 
 # ---------- network ----------
@@ -489,6 +499,14 @@ def run(state, now, get, post, ask=None):
             if not left[it["id"]]:
                 seen.append(it["id"])
     del seen[:-3000]
+
+    pending = state.setdefault("ai_pending", {})  # channel -> headlines waiting for its next AI note
+    noted = state.setdefault("ai_noted", {})  # channel -> when its last AI note was asked for
+    for ch, every in config.AI_CHANNELS.items():
+        pending.setdefault(ch, []).extend(it["title"] for it in by_channel.get(ch, []))
+        if pending[ch] and now - noted.get(ch, 0) >= every * 60:
+            jobs.append((ch, "What it means", topic_question(ch, pending.pop(ch)[-30:]), ""))
+            noted[ch] = now
 
     if ask:
         for channel, heading, question, if_silent in jobs:
