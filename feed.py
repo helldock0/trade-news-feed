@@ -354,6 +354,8 @@ def run(state, now, get, post, ask=None):
     seen_set = set(state.get("seen", []))
     items = []
     for src, url in config.FEEDS.items():
+        if src in config.HOME_ONLY and os.environ.get("GITHUB_ACTIONS"):
+            continue
         if now - fetched.get(src, 0) < config.FEED_EVERY.get(src, 5) * 60 - 20:  # 20 s of slack for a run that starts late
             continue
         fetched[src] = now

@@ -16,7 +16,7 @@ CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 
 FEEDS = {
     "financialjuice": "https://www.financialjuice.com/feed.ashx?xy=rss",
-    "fxstreet": "https://www.fxstreet.com/rss/news",  # answers a home line, refuses GitHub's servers
+    "fxstreet": "https://www.fxstreet.com/rss/news",
     "investinglive": "https://investinglive.com/feed/",
     "fed": "https://www.federalreserve.gov/feeds/press_all.xml",
     "fed_speeches": "https://www.federalreserve.gov/feeds/speeches.xml",
@@ -25,6 +25,10 @@ FEEDS = {
     "boc": "https://www.bankofcanada.ca/content_type/press-releases/feed/",
     "rba": "https://www.rba.gov.au/rss/rss-cb-media-releases.xml",
 }
+
+# Feeds that refuse GitHub's servers (HTTP 403) but answer a home line. They are skipped while the feed runs
+# on GitHub Actions and read once it runs at home, on the Pi.
+HOME_ONLY = {"fxstreet", "boc"}
 
 # Minutes between two reads of a feed; feeds not listed are read every 5 minutes (the calendar every hour).
 # FinancialJuice blocks an address that reads its feed twice within about a minute: never go below 2 there,

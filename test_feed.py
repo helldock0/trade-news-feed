@@ -254,6 +254,14 @@ later = b"<rss><channel><item><title>Lagarde: Speech</title><link>https://e/2</l
 sent = run(state, NOW + 600, extra={config.FEEDS["ecb"]: later})
 assert sent == [("central-banks", {"content": "• [ECB: Lagarde: Speech](<https://e/2>)", "flags": 4})], sent
 
+# feeds that refuse GitHub's servers are not asked from there
+import os
+del reads[:]
+os.environ["GITHUB_ACTIONS"] = "true"
+feed.run(old(), NOW, counting, lambda ch, body: None)
+del os.environ["GITHUB_ACTIONS"]
+assert config.FEEDS["ecb"] in reads and not {config.FEEDS[s] for s in config.HOME_ONLY} & set(reads), reads
+
 # no result headline five minutes after a red-folder event: Myfxbook's calendar is asked, same minute and country
 cell = lambda *values: "".join(f"&lt;td&gt; {v} &lt;/td&gt;" for v in values)
 myfx = lambda ts: (f"<rss><channel><item><title>Australia RBA Interest Rate Decision</title><pubDate>{formatdate(ts, usegmt=True)}</pubDate>"
