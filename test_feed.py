@@ -406,24 +406,45 @@ assert modes == [False, True] and [ch for ch, _ in sent] == ["geopolitics", "mus
 assert "Nvidia line" in sent[0][1] and sent[1][1] == f"🤖 **Must read**\n{feed.big_enough(two)}\n-# AI note by test/model"
 config.MUST_READ = ""
 
-# the desk's TV wall: the AI orders the channels at most every half hour, and only once news has come in;
-# the order is kept in the state for the page, not posted; an answer that names no channel changes nothing
-config.TV = {"Bloomberg": "markets", "Al Jazeera English": "wars", "DW News": "Europe"}
-assert feed.tv_order("1. Al Jazeera English\n2. bloomberg\nWhy: Hormuz attacks,\n see DW News") \
-    == (["Al Jazeera English", "Bloomberg", "DW News"], "Hormuz attacks, see DW News")
-assert feed.tv_order("I cannot say.") is None and feed.tv_order("") is None
+# the desk's TV wall: the feed reads what config.TV's channels stream live (each channel's Live tab) and the AI
+# picks the wall's streams, at most every half hour and only once news has come in; the pick is kept in the
+# state for the page, not posted; nothing live, or an answer that names no stream, changes nothing
+def yt_page(*streams):
+    """A channel's Live tab, cut down to what the feed reads (layout as served 2026-12-09): (video id, title, live?)."""
+    badge = lambda live: {"thumbnailBadgeViewModel": {"badgeStyle": f"THUMBNAIL_OVERLAY_BADGE_STYLE_{'LIVE' if live else 'DEFAULT'}"}}
+    items = [{"richItemRenderer": {"content": {"lockupViewModel": {
+        "contentImage": {"thumbnailViewModel": {"overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [badge(live)]}}]}},
+        "metadata": {"lockupMetadataViewModel": {"title": {"content": title}}}, "contentId": vid}}}} for vid, title, live in streams]
+    return f'<script nonce="x">var ytInitialData = {json.dumps({"contents": {"richGridRenderer": {"contents": items}}})};</script>'.encode()
+
+
+assert feed.live_streams(yt_page(("b1", "Bloomberg Live", True), ("b0", "Yesterday's show", False))) == [("b1", "Bloomberg Live")]
+streams = [("Bloomberg", "b1", "Bloomberg Live"), ("Reuters", "r1", "LIVE: Powell speaks"), ("Reuters", "r2", "LIVE: Beirut"),
+           ("DW News", "d1", "DW Live"), ("DW News", "d2", "DW Business")]
+wall = lambda *picks: [{"name": name, "id": vid, "title": title} for name, vid, title in picks]
+# numbers it knows, first one on each line, once each; the wall fills up from the top of the list, four at most
+assert feed.tv_order("2. Reuters: Powell\n- 3\n2\n9\nWhy: Fed chair\n speaks at 2", streams) \
+    == (wall(streams[1], streams[2], streams[0], streams[3]), "Fed chair speaks at 2")
+assert feed.tv_order("I cannot say.", streams) is None and feed.tv_order("0\n6", streams) is None and feed.tv_order("", []) is None
+config.TV = {"Bloomberg": ["UCb", "markets"], "Reuters": ["UCr", "raw pictures"], "DW News": ["UCd", "Europe"]}
+pages = {"https://www.youtube.com/channel/UCb/streams": yt_page(("b1", "Bloomberg Live", True)),
+         "https://www.youtube.com/channel/UCr/streams": yt_page(("r1", "LIVE: Powell speaks", True), ("r0", "Old", False)),
+         "https://www.youtube.com/channel/UCd/streams": b"<html>a page YouTube reshaped</html>"}  # DW sits out
 state, tv_asks = {**old(), "ai": config.AI_MODELS}, []
-tv_ask = lambda q, quick=False: tv_asks.append(q) or ("DW News\nBloomberg\nWhy: test", "test/model")
-sent = run(state, NOW, [], [(1, "Dollar slips", NOW - 30)], tv_ask)
+tv_ask = lambda q, quick=False: tv_asks.append(q) or ("2\n1\nWhy: test", "test/model")
+sent = run(state, NOW, [], [(1, "Dollar slips", NOW - 30)], tv_ask, pages)
 assert [ch for ch, _ in sent] == ["all-headlines", "forex"] and len(tv_asks) == 1, sent
-assert "- Dollar slips" in tv_asks[0] and "- Bloomberg: markets" in tv_asks[0] and "own rule" not in tv_asks[0]
-assert (state["tv"]["order"], state["tv"]["why"]) == (["DW News", "Bloomberg", "Al Jazeera English"], "test")
-run(state, NOW + 1800, [], [], tv_ask)  # half an hour on, but nothing new: not asked
-run(state, NOW + 1920, [], [(2, "Dollar jumps", NOW + 1910)], lambda q, quick=False: tv_asks.append(q) or ("No idea.", "test/model"))
-assert len(tv_asks) == 2 and state["tv"]["order"][0] == "DW News" and state["tv"]["asked"] == NOW + 1920
+assert "- Dollar slips" in tv_asks[0] and "\n2. Reuters (raw pictures): LIVE: Powell speaks\n" in tv_asks[0]
+assert "shows 2 of these" in tv_asks[0] and "DW" not in tv_asks[0] and "own rule" not in tv_asks[0]
+assert (state["tv"]["order"], state["tv"]["why"]) == (wall(streams[1], streams[0]), "test")
+run(state, NOW + 1800, [], [], tv_ask, pages)  # half an hour on, but nothing new: not asked
+run(state, NOW + 1920, [], [(2, "Dollar jumps", NOW + 1910)], lambda q, quick=False: tv_asks.append(q) or ("No idea.", "test/model"), pages)
+assert len(tv_asks) == 2 and state["tv"]["order"][0]["id"] == "r1" and state["tv"]["asked"] == NOW + 1920
 config.TV_RULE = "Bloomberg first in New York hours."
-run(state, NOW + 2040, [], [(3, "Dollar flat", NOW + 2030)], tv_ask)  # two minutes on: it waits
-assert len(tv_asks) == 2 and "own rule for the order:\nBloomberg first" in feed.tv_question(state["recent"], [], NOW)
+run(state, NOW + 2040, [], [(3, "Dollar flat", NOW + 2030)], tv_ask, pages)  # two minutes on: it waits
+assert len(tv_asks) == 2 and "own rule for the order:\nBloomberg first" in feed.tv_question(state["recent"], [], NOW, streams)
+run(state, NOW + 3900, [], [(4, "Dollar dips", NOW + 3890)], tv_ask)  # no page read: nothing live, so nothing asked
+assert len(tv_asks) == 2 and state["tv"]["order"][0]["id"] == "r1" and state["tv"]["asked"] == NOW + 3900
 config.TV, config.TV_RULE = {}, ""
 
 # RSS 1.0: namespaced items, ISO dates

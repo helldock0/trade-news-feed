@@ -400,26 +400,56 @@ def big_enough(text):
     return "\n".join(line for pick in picks if not any(small.match(l) for l in pick) for line in pick).strip()
 
 
-def tv_question(recent, events, now):
+TV_TILES = 4  # the desk's wall: one big tile and three small ones
+
+
+def find_all(data, key):
+    """Every value kept under key anywhere in parsed JSON."""
+    if isinstance(data, dict):
+        if key in data:
+            yield data[key]
+        data = list(data.values())
+    if isinstance(data, list):
+        for x in data:
+            yield from find_all(x, key)
+
+
+def live_streams(page):
+    """[(video id, title)] of what a YouTube channel streams live right now, from its Live tab's page."""
+    # shortcut: this reads the page's own data, not an API; if YouTube reshapes it, every channel fails in the log
+    # and the wall keeps its last streams. A YouTube Data API key would be the sturdier way then.
+    found = re.search(rb"var ytInitialData = (\{.*?\});</script>", page)
+    if not found:
+        raise ValueError("no ytInitialData in the page: YouTube reshaped it, or sent a consent page")
+    data = json.loads(found[1])
+    return [(v["contentId"], v["metadata"]["lockupMetadataViewModel"]["title"]["content"])
+            for v in find_all(data, "lockupViewModel") if "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE" in json.dumps(v)]
+
+
+def tv_question(recent, events, now, streams):
     heads = "\n".join(f"- {title}" for ts, title, *_ in recent[-40:] if now - ts < 3600)
     return (f"Headlines from the last hour, oldest first:\n{heads or '- none'}\n\n"
             f"Scheduled events in the next 2 hours, India time:\n{events_ahead(events, now, 2) or '- none'}\n\n"
-            "The reader has these live TV news channels on one screen:\n"
-            + "\n".join(f"- {name}: {what}" for name, what in config.TV.items())
+            "Live on YouTube right now, as number. channel (what it is good at): the stream's title\n"
+            + "\n".join(f"{i}. {name} ({config.TV[name][1]}): {title}" for i, (name, _, title) in enumerate(streams, 1))
             + (f"\n\nThe reader's own rule for the order:\n{config.TV_RULE}" if config.TV_RULE.strip() else "")
-            + "\n\nWhich of them is most likely showing what matters to the reader's markets right now? Answer with "
-              "the channel names only, one per line, the most useful first. Then one last line that starts with "
-              "'Why:' and has at most ten words.")
+            + f"\n\nThe reader's screen shows {min(TV_TILES, len(streams))} of these streams. Which are most likely "
+              "showing what matters to the reader's markets right now? Answer with their numbers only, one per line, "
+              "the most useful first. Then one last line that starts with 'Why:' and has at most ten words.")
 
 
-def tv_order(text):
-    """An answer to tv_question as (config.TV's names, most useful first; the reason). None when it names no channel."""
+def tv_order(text, streams):
+    """An answer to tv_question as (the wall's streams, most useful first; the reason). None when it names none."""
     body, _, why = text.partition("Why:")
-    at = {name: body.lower().find(name.lower()) for name in config.TV}
-    if max(at.values(), default=-1) < 0:
+    picked = []
+    for n in map(int, re.findall(r"^[^\d\n]*(\d+)", body, re.M)):  # the first number on each line
+        if 0 < n <= len(streams) and streams[n - 1] not in picked:
+            picked.append(streams[n - 1])
+    if not picked:
         return None
-    # by where each name stands in the answer; a channel it left out keeps its place behind the others
-    return sorted(config.TV, key=lambda name: (at[name] < 0, at[name])), " ".join(why.split())[:80]
+    picked += [s for s in streams if s not in picked]  # a short answer: the wall fills up in config.TV's order
+    return ([{"name": name, "id": vid, "title": title} for name, vid, title in picked[:TV_TILES]],
+            " ".join(why.split())[:80])
 
 
 # ---------- network ----------
@@ -726,13 +756,19 @@ def run(state, now, get, post, ask=None):
             elif if_silent:
                 post(channel, {"content": f"🤖 {if_silent}"})
 
-    # The desk's TV wall reads state["tv"]: which channel most likely shows what matters now. Not a post.
+    # The desk's TV wall reads state["tv"]: the live streams that most likely show what matters now. Not a post.
     # Asked again only once a new headline has come in, so a quiet weekend costs nothing.
     tv, latest = state.setdefault("tv", {}), state["recent"]
     if ask and config.TV and latest and latest[-1][1] != tv.get("last") and now - tv.get("asked", 0) >= config.TV_EVERY * 60:
         tv.update(asked=now, last=latest[-1][1])
-        answer = tv_order(ask(tv_question(latest, events, now), "tv" in config.AI_QUICK)[0])
-        if answer:  # an answer that names no channel leaves the wall as it is
+        streams = []
+        for name, (channel, _) in config.TV.items():
+            try:
+                streams += [(name, vid, title) for vid, title in live_streams(get(f"https://www.youtube.com/channel/{channel}/streams"))]
+            except Exception as e:  # a dropped line or a reshaped page: that channel sits this one out
+                print(f"YouTube {name} failed: {e!r}", file=sys.stderr)
+        answer = streams and tv_order(ask(tv_question(latest, events, now, streams), "tv" in config.AI_QUICK)[0], streams)
+        if answer:  # nothing live, or an answer that names no stream, leaves the wall as it is
             tv["order"], tv["why"] = answer
 
 

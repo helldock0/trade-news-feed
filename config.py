@@ -266,14 +266,23 @@ MUST_READ = (
     "one more line on a story that is already running, routine company news, analyst ratings, and LIVE or WATCH notices."
 )
 
-# The desk's TV wall (desk/terminal.html): the AI puts the channel that most likely shows what matters right now
-# first, and the page moves its tiles to match. name -> what the channel is good at. The names must be the ones
-# in the page's CHANNELS list. An empty TV ({}) switches this off.
+# The desk's TV wall (desk/terminal.html): the feed reads what each of these YouTube channels streams live right
+# now, with each stream's title (a channel can run several at once, such as a press conference beside its 24/7
+# news), and the AI picks the four that most likely show what matters; the page plays those.
+# name -> [channel id: the part after /channel/ in the channel's address, what the channel is good at].
+# The order here breaks ties: when the AI names fewer than four, the wall fills up from the top of this list.
+# An empty TV ({}) switches this off.
 TV = {
-    "Bloomberg": "markets and business: the Fed, US economic data, stocks, the dollar, gold",
-    "Euronews": "Europe: the EU, the ECB, European politics, the war in Ukraine",
-    "Al Jazeera English": "the Middle East and other conflicts, oil and shipping routes, world politics",
-    "DW News": "Germany and Europe, Russia and Ukraine, world politics",
+    "Bloomberg": ["UCIALMKvObZNtJ6AmdCLP7Lg", "markets and business: the Fed, US economic data, stocks, the dollar, gold"],
+    "Federal Reserve": ["UCAzhpt9DmG6PnHXjmJTvRGQ", "the Fed's own channel: the chair's press conferences and testimony, live only then"],
+    "Yahoo Finance": ["UCEAZeUIeJs0IjQiqTCdVSIg", "US stock markets, big companies, Fed press conferences"],
+    "CNBC Television": ["UCrp_UI8XtuYfpiqluWLD7Lw", "US markets and big US events such as Fed and White House press conferences"],
+    "Reuters": ["UChqUTb7kYRX8-EiaN3XFrSQ", "raw live pictures of world events as they happen, without a presenter"],
+    "Al Jazeera English": ["UCNye-wNBqNL5ZzHSJj3l8Bg", "the Middle East and other conflicts, oil and shipping routes, world politics"],
+    "Sky News": ["UCoMdktPbSTixAyNGwb-UYkQ", "the UK and world news, the war in Ukraine"],
+    "Euronews": ["UCSrZ3UV4jOidv8ppoVuvW9Q", "Europe: the EU, the ECB, European politics, the war in Ukraine"],
+    "DW News": ["UCknLrEdhRCp1aegoMqRaCZg", "Germany and Europe, Russia and Ukraine, world politics"],
+    "ABC News": ["UCBi2mrWuNuyYy4gbM6fU18Q", "US news and politics, the White House"],
 }
 TV_EVERY = 30  # minutes between two looks at the order; nothing is asked while no new headline has come in
 # TODO(human): your own rule for the order, in plain English. While it is empty the AI judges alone.
