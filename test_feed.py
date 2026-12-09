@@ -70,6 +70,7 @@ assert "gold" not in feed.channels_for("financialjuice", "Goldman Sachs upgrades
 assert feed.channels_for("financialjuice", "Goldman Sachs upgrades Apple") == ["all-headlines"]
 assert feed.channels_for("financialjuice", "FedEx shares jump") == ["all-headlines"]
 assert feed.channels_for("investinglive", "anything") == ["analysis"]
+assert feed.channels_for("investinglive", "FX option expiries for 8 December 10am New York cut") == ["fx-options"]
 assert feed.channels_for("fed", "anything") == ["fed"]
 # the Fed has its own channel; rate talk goes to central-banks only when no bank is named
 assert feed.channels_for("financialjuice", "Fed's Powell says rates on hold") == ["all-headlines", "fed"]
@@ -272,6 +273,71 @@ assert q.index("background only") < q.index("- Iran fires missiles") < q.index("
 assert all(label in q for label in ("**What happened:**", "**Background:**", "**How big:**", "**Usually means:**", "**Watch next:**")), q
 assert not notes(run(state, NOW + 3600, [], [], fake_ask))  # nothing new, no note
 
+# option expiries: investingLive's post goes to fx-options and gets a note there explaining it; FinancialJuice's line does not
+post_text = ("That being for USD/JPY at the 161.00 level, with the strike sitting just a little over 40 pips above the spot "
+             "price. The expiries could help to keep a lid on any upside moves in the session ahead.")
+il = (f"<rss><channel><item><title>FX option expiries for 7 December 10am New York cut</title><link>https://il/1</link>"
+      f"<pubDate>{formatdate(NOW - 60, usegmt=True)}</pubDate><guid>il1</guid>"
+      f"<description><![CDATA[<p>{post_text}</p><p>It isn&#x27;t enough alone.</p>]]></description></item></channel></rss>").encode()
+assert feed.parse_rss(il)[0]["text"] == post_text + " It isn't enough alone."
+state = {**old(), "ai": config.AI_MODELS}
+sent = run(state, NOW, [], [(1, "Monday FX Options Expiries", NOW - 30)], fake_ask, {config.FEEDS["investinglive"]: il})
+assert [ch for ch, _ in notes(sent)] == ["fx-options"] and notes(sent)[0][1].startswith("🤖 **How to read today's expiries**")
+assert [ch for ch, b in sent if "https://il/1" in b.get("content", "")] == ["fx-options"], sent  # in fx-options, not analysis
+assert post_text in asked[-1] and "**How to read it:**" in asked[-1] and "**Watch next:**" in asked[-1], asked[-1]
+assert "Its table" not in asked[-1]  # the page had no picture: the note is written from the post's words alone
+# the cut is 10am New York: 20:30 in India in winter, 19:30 in US summer time
+assert "cut is at 20:30 India time" in feed.options_question("x", "", NOW)
+assert "cut is at 19:30 India time" in feed.options_question("x", "", int(datetime(2026, 7, 6, 9, 0, tzinfo=IST).timestamp()))
+
+# ... with the table's picture on the post's page, a vision model reads it first and the note gets every level
+page = (b'<img src="https://il/cms/media/Processed/Categories/featured/FXO%20FX%20OPTION%20EXPIRIES-featured-1.jpg?width=768">'
+        b'<img src="https://il/cms/media/images/FXO%20081226.jpg?width=1024&amp;format=webp" alt="FXO 081226.jpg">')
+fetched = []
+
+
+def pages(url):
+    fetched.append(url)
+    return {"https://il/1": page, "https://il/cms/media/images/FXO%20081226.jpg?width=1024&format=jpg": b"JPG"}[url]
+
+
+def seeing(question, quick=False, image=None):
+    asked.append((question, quick, image))
+    return ("USD/JPY spot=160.57 | 161.00 (1.2bn)", "test/eyes") if image else ("It means X.", "test/model")
+
+
+assert feed.expiry_table("https://il/1", pages, seeing) == "USD/JPY spot=160.57 | 161.00 (1.2bn)"
+assert fetched[-1].endswith("FXO%20081226.jpg?width=1024&format=jpg") and asked[-1] == (config.VISION_ASK, True, "data:image/jpeg;base64,SlBH")
+n = len(asked)
+assert feed.expiry_table("https://il/1", lambda url: b"<p>no picture</p>", seeing) == ""  # no picture: no read
+
+
+def down(url):
+    raise OSError("HTTP Error 503")
+
+
+assert feed.expiry_table("https://il/1", down, seeing) == "" and len(asked) == n  # page down: "", and nothing asked
+state, sent, urls = {**old(), "ai": config.AI_MODELS}, [], []
+get = make_get([], [(1, "Monday FX Options Expiries", NOW - 30)],
+               {config.FEEDS["investinglive"]: il, "https://il/1": page, "https://il/cms/": b"JPG"})
+feed.run(state, NOW, lambda url: urls.append(url) or get(url), lambda ch, body: sent.append((ch, body)), seeing)
+assert [ch for ch, _ in notes(sent)] == ["fx-options"] and asked[-1][2] is None, asked[-1]
+assert "https://il/1" in urls and "https://x/1" not in urls, urls  # FinancialJuice's page is never opened
+assert "Its table of today's expiries" in asked[-1][0] and "USD/JPY spot=160.57 | 161.00 (1.2bn)" in asked[-1][0], asked[-1][0]
+assert "**Near the price:**" in asked[-1][0] and "- USD/JPY 161.00 (1.2bn): 43 pips above" in asked[-1][0], asked[-1][0]
+# the levels near the price are worked out here: 50 pips (0.0050, or 0.50 for yen pairs), as read on 2026-12-08
+read = """EUR/USD spot=1.0869 | - 1.0780 (€647m), - 1.0800 (€1.7bn), - 1.0900 (€673m)
+USD/JPY spot=160.57 | - 159.50 ($923m), - 160.00 ($849m), - 161.00 ($1.2bn), - 162.00 ($1.9bn)
+GBP/USD spot=1.2991 | none
+**USD/CAD** spot=1.4258 | -1.4200 ($550m)
+AUD/USD spot=0.6573 | - 0.6605 (A$603m), - 0.6675 (A$1.1bn)
+EUR/GBP spot=0.8365 | - 0.8360 (€514m)
+NZD/USD spot=0.54.04 | - 0.5400 (NZ$1bn)"""
+assert feed.near_levels(read) == ["- EUR/USD 1.0900 (€673m): 31 pips above", "- USD/JPY 161.00 ($1.2bn): 43 pips above",
+                                  "- AUD/USD 0.6605 (A$603m): 32 pips above", "- EUR/GBP 0.8360 (€514m): 5 pips below"]
+assert feed.near_levels("garbled") == [] and "within 50 pips of their spot price, already worked out:\nnone" in \
+    feed.options_question("x", "GBP/USD spot=1.2991 | none", NOW)
+
 # each channel's note is asked in its own way: speakers one by one, numbers explained
 state = {**old(), "ai": config.AI_MODELS}
 CREDIT = "US Consumer Credit Actual 6.154B (Forecast 13.1B, Previous 27.84B)"
@@ -365,7 +431,7 @@ rdf = (b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns=
        b'xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><items/></channel><item rdf:about="https://b/1">'
        b"<title> Rate held </title><link>https://b/1</link><dc:date>2026-12-07T10:00:00+11:00</dc:date></item></rdf:RDF>")
 assert feed.parse_rss(rdf) == [{"id": "https://b/1", "title": "Rate held", "link": "https://b/1",
-                                "ts": int(datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc).timestamp())}]
+                                "ts": int(datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc).timestamp()), "text": ""}]
 
 # a keyword-sorted feed other than FinancialJuice stays out of all-headlines, and falls back to analysis
 assert feed.channels_for("fxstreet", "Gold price slips as Fed decision looms") == ["gold", "fed"]
@@ -472,5 +538,20 @@ assert feed.make_ask({"one": "k1", "two": "k2"})("why?", quick=True) == ("fine",
 config.AI_MODELS = [["one", "a:free"], ["two", "c"]]
 assert feed.make_ask({"one": "k1", "two": "k2"})("why?") == ("", "")  # one fails, one answers with nothing
 assert feed.make_ask({"one": "", "two": None}) is None and feed.make_ask({}) is None  # no key, no AI notes
+
+
+# a picture goes to config.VISION_MODELS only, with the question and no notes' style
+def eyes(req, timeout=None):
+    body = json.loads(req.data)
+    calls.append(body["model"])
+    assert body["messages"] == [{"role": "user", "content": [{"type": "text", "text": "read"},
+                                                             {"type": "image_url", "image_url": {"url": "data:x"}}]}]
+    return FakeReply({"choices": [{"message": {"content": "table"}}]})
+
+
+feed.urllib.request.urlopen = eyes
+config.VISION_MODELS = [["one", "v1"], ["two", "v2"]]
+del calls[:]
+assert feed.make_ask({"two": "k2"})("read", True, "data:x") == ("table", "v2") and calls == ["v2"]
 
 print("all tests passed")

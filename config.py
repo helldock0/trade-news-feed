@@ -42,8 +42,9 @@ HOME_ONLY = {"fxstreet"}
 # so half an hour is polite and plenty.
 FEED_EVERY = {"financialjuice": 2, "fed": 30, "fed_speeches": 30, "ecb": 30, "boe": 30}
 
-# Feeds that always go to one channel. A feed not listed here is sorted by ROUTINE and KEYWORDS below: FinancialJuice also
-# goes to all-headlines every time, any other such feed goes to analysis when no keyword matches.
+# Feeds that always go to one channel (an option expiry post goes to fx-options instead). A feed not listed here
+# is sorted by ROUTINE and KEYWORDS below: FinancialJuice also goes to all-headlines every time, any other such feed
+# goes to analysis when no keyword matches.
 FEED_CHANNEL = {"investinglive": "analysis", "fed": "fed", "fed_speeches": "fed",
                 "ecb": "central-banks", "boe": "central-banks"}
 
@@ -193,6 +194,19 @@ AI_ASKS = {
         "First one line per number, with no label, and only the four that matter most when there are more: "
         "what it measures, and whether it came in stronger or weaker than forecast.\n"
     ) + AI_TAIL,
+    # one note a day, from investingLive's expiry post and its table (a picture, read by VISION_MODELS below)
+    "fx-options": AI_LINES + (
+        "**Key level:** the pair and price level the post says matter most, and how far it is from the price now "
+        "when the post says.\n"
+        "**Near the price:** the levels within 50 pips that were worked out for you, as given, on one line; say which "
+        "are large (1 billion or more). 'None today.' when there are none, 'No table today.' when you were not given "
+        "the table.\n"
+        "**How to read it:** two plain sentences for a beginner: an option expiry is a large bet that ends at that "
+        "price at the 10am New York cut, and while the price is near it, it tends to be pulled toward it or held back "
+        "by it, until the cut.\n"
+        "**Today:** what the post expects the level to do today (cap rises, hold up falls, or act as a magnet), and "
+        "the India time when its pull ends.\n"
+    ) + AI_TAIL,
 }
 
 # A "what is driving it" note shortly before a market opens, Monday to Friday.
@@ -247,6 +261,22 @@ AI_MODELS = [
     ["openrouter", "deepseek/deepseek-v4.1-flash-1017"],  # the same model, about a tenth of the price
     ["openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free"],
 ]
+
+# The models that read a picture: investingLive's table of option expiries, for the note in fx-options. Tried in
+# order like AI_MODELS, asked without thinking. Tested 2026-12-09 on one table, five reads each: both read every
+# level and spot price right. DeepSeek sees pictures too but misread the small spot prices, so it is not used here.
+VISION_MODELS = [
+    ["openrouter", "google/gemma-4-26b-a4b-it"],  # about $0.0001 a read
+    ["openrouter", "anthropic/claude-haiku-5.5"],  # about $0.0002 a read
+]
+# The question they were tested with. The note's question gets their answer as the table.
+VISION_ASK = (
+    "This is a table of FX option expiries. Read only the row marked with the arrow. Reply with exactly one line "
+    "per currency pair, in the table's order, in this form and nothing else:\n"
+    "PAIR spot=SPOT | LEVEL (SIZE), LEVEL (SIZE)\n"
+    "Write 'none' after the bar when the cell is grey. The spot price is the number under the pair's name. "
+    "Copy every number exactly as printed, sizes without the currency sign."
+)
 
 # provider -> where the question is sent, and what else the request must carry.
 # A provider's key is read from <PROVIDER>_API_KEY: DEEPSEEK_API_KEY, OPENROUTER_API_KEY.

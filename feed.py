@@ -1,6 +1,8 @@
 """One run: fetch calendar and news, post new items to Discord, save state.json."""
 import argparse
+import base64
 import email.utils
+import html
 import json
 import os
 import re
@@ -69,7 +71,8 @@ def parse_rss(data):
             ts = 0
         link = kid.get("link", "")
         out.append({"id": kid.get("guid") or link, "title": kid.get("title", "").removeprefix("FinancialJuice: "),
-                    "link": link, "ts": ts})
+                    "link": link, "ts": ts,
+                    "text": " ".join(html.unescape(re.sub(r"<[^>]+>", " ", kid.get("description", ""))).split())})
     return out
 
 
@@ -99,8 +102,8 @@ TICKER = re.compile(r"\$[A-Z]{1,5}(?![\w.])")  # FinancialJuice's share tag: "$N
 
 
 def channels_for(src, title):
-    if src in config.FEED_CHANNEL:
-        return [config.FEED_CHANNEL[src]]
+    if src in config.FEED_CHANNEL:  # but an option expiry post goes to fx-options, where its AI note is written from it
+        return matches({"fx-options": config.ROUTINE["fx-options"]}, title) or [config.FEED_CHANNEL[src]]
     hits = matches(config.ROUTINE, title)  # a routine headline skips the topic channels
     if not hits:
         hits = matches(config.KEYWORDS, title)
@@ -300,6 +303,47 @@ def topic_question(channel, heads, before=()):
                                  + config.AI_TAIL))
 
 
+def expiry_table(link, get, ask):
+    """The table of an investingLive expiry post, read from its picture by config.VISION_MODELS; "" when the picture
+    cannot be found or read. The note is then written from the post's words alone."""
+    try:
+        # the table is named like "FXO 081226.jpg"; the post's other picture is the category's banner
+        found = re.search(r"/cms/media/images/FXO[^\"'?&<>]*\.(?:jpe?g|png|webp)", get(link).decode("utf-8", "replace"))
+        if not found:
+            print(f"expiry table: no picture in {link}", file=sys.stderr)
+            return ""
+        picture = get(urllib.parse.urljoin(link, found[0]) + "?width=1024&format=jpg")  # the size and type it was tested with
+    except Exception as e:
+        print(f"expiry table failed: {e}", file=sys.stderr)
+        return ""
+    return ask(config.VISION_ASK, True, "data:image/jpeg;base64," + base64.b64encode(picture).decode())[0]
+
+
+def near_levels(table, pips=50):
+    """The levels of a read table within `pips` of their pair's spot price, one line each. Worked out here, not by
+    the model: the sums cost a thinking model its whole output allowance (measured 2026-12-09)."""
+    out = []
+    for pair, spot, rest in re.findall(r"([A-Z]{3}/[A-Z]{3})\W*spot\s*=\s*(\d+\.\d+)\s*\|(.*)", table):
+        pip = 0.01 if "JPY" in pair else 0.0001
+        for level, size in re.findall(r"(\d+\.\d+)\s*\(([^)]*)\)", rest):
+            away = round((float(level) - float(spot)) / pip)
+            if abs(away) <= pips:
+                out.append(f"- {pair} {level} ({size}): " + (f"{away} pips above" if away > 0 else
+                                                            f"{-away} pips below" if away else "at the price"))
+    return out
+
+
+def options_question(text, table, now):
+    """The question for the note on the day's option expiries. text: investingLive's post, which names the levels
+    that matter. table: its table of every level, as read from the picture, or ""."""
+    cut = datetime.fromtimestamp(now, ZoneInfo("America/New_York")).replace(hour=10, minute=0, second=0, microsecond=0)
+    return (f"Today's FX option expiry post from investingLive:\n{text[:4000]}\n\n"
+            + (f"Its table of today's expiries, one pair a line (spot is the price when the table was made):\n{table}\n\n"
+               "The levels within 50 pips of their spot price, already worked out:\n"
+               + ("\n".join(near_levels(table)) or "none") + "\n\n" if table else "")
+            + f"The 10am New York cut is at {cut.astimezone(IST):%H:%M} India time today.\n\n" + config.AI_ASKS["fx-options"])
+
+
 def briefs_due(now, done):
     """(name, date) for each note in config.BRIEFS whose time was reached within the last hour, on a weekday of
     that market's own clock, and that `done` (name -> date of its last note) does not show for that day."""
@@ -440,16 +484,20 @@ def dry_post(channel, body):
 
 def make_ask(keys):
     """keys: provider -> API key. Returns ask(question), or None when no model in config.AI_MODELS has a key."""
-    models = [(provider, model) for provider, model in config.AI_MODELS if keys.get(provider)]
+    usable = lambda pairs: [(provider, model) for provider, model in pairs if keys.get(provider)]
+    models, readers = usable(config.AI_MODELS), usable(config.VISION_MODELS)
     if not models:
         return None
 
-    def ask(question, quick=False):
-        """(answer, model) from the first model that gives one, ("", "") when none does. quick: without thinking."""
-        for provider, model in models:
+    def ask(question, quick=False, image=None):
+        """(answer, model) from the first model that gives one, ("", "") when none does. quick: without thinking.
+        image: a picture (a data: URL) for config.VISION_MODELS to read; it is asked without the notes' style."""
+        for provider, model in readers if image else models:
             where = config.AI_PROVIDERS[provider]
-            body = {"model": model, **where.get("quick" if quick and "quick" in where else "extra", {}),
-                    "messages": [{"role": "system", "content": config.AI_STYLE}, {"role": "user", "content": question}]}
+            messages = ([{"role": "user", "content": [{"type": "text", "text": question},
+                                                      {"type": "image_url", "image_url": {"url": image}}]}] if image
+                        else [{"role": "system", "content": config.AI_STYLE}, {"role": "user", "content": question}])
+            body = {"model": model, **where.get("quick" if quick and "quick" in where else "extra", {}), "messages": messages}
             req = urllib.request.Request(where["url"], data=json.dumps(body).encode(), headers={
                 "Authorization": f"Bearer {keys[provider]}", "Content-Type": "application/json"})
             try:
@@ -626,6 +674,13 @@ def run(state, now, get, post, ask=None):
             if not left[it["id"]]:
                 seen.append(it["id"])
     del seen[:-3000]
+
+    # investingLive's post has words and a table; FinancialJuice's line there is a bare title, and its pages must
+    # never be opened from here (it blocks an address that reads it twice in a minute)
+    for it in by_channel.get("fx-options", []):
+        if ask and it["src"] == "investinglive":
+            table = expiry_table(it["link"], get, ask)
+            jobs.append(("fx-options", "How to read today's expiries", options_question(it["text"], table, now), ""))
 
     pending = state.setdefault("ai_pending", {})  # channel -> headlines waiting for its next AI note
     noted = state.setdefault("ai_noted", {})  # channel -> when its last AI note was asked for
