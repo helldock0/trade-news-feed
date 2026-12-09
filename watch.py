@@ -1,6 +1,6 @@
-"""The Fed's rate decision, read straight from federalreserve.gov the moment it is published, and posted in
-red-folder. pi/run.sh starts this every minute; it does nothing unless the calendar's "FOMC Statement" is
-about to come out. FinancialJuice is read only every 2 minutes, and its headline can come in after that."""
+"""Central bank rate decisions, read straight from the bank's own site the moment they are published, and posted in
+red-folder (the banks are in config.WATCH). pi/run.sh starts this every minute; it does nothing unless one of
+them is about to come out. FinancialJuice is read only every 2 minutes, and its headline can come in after that."""
 import html
 import json
 import os
@@ -9,72 +9,88 @@ import sys
 import time
 import urllib.request
 from datetime import datetime
+from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import config
-from feed import BROWSER_UA, IST, Discord
+from feed import BROWSER_UA, FLAGS, IST, Discord
 
 # Seconds: how often the page is asked for, from how long before the scheduled time, until how long after it.
-# The Fed's site keeps its "not found" page in its cache for about 2 seconds, so asking faster gains nothing.
+# The banks' sites keep a page in their cache for 2 to 60 seconds; get() asks past that cache every time.
 EVERY, BEFORE, AFTER = 2, 20, 300
-NY = ZoneInfo("America/New_York")
 
 
 def due(events, now):
-    """The FOMC statement to watch for: one whose window opens within 90 seconds (one cron minute) or is open."""
+    """(currency, event) of the decision to watch for: one whose window opens within 90 seconds (one cron minute) or
+    is open. shortcut: one at a time, so of two banks deciding within the same 5 minutes only the first is read."""
     for e in events:
-        if e["title"] == "FOMC Statement" and e["ts"] - BEFORE - 90 <= now < e["ts"] + AFTER:
-            return e
+        bank = config.WATCH.get(e["country"])
+        if bank and e["title"] == bank["event"] and e["ts"] - BEFORE - 90 <= now < e["ts"] + AFTER:
+            return e["country"], e
     return None
 
 
-def decision(page):
-    """The decision with its vote, then any dissent, as lines; [] while the page is not the statement."""
+def quote(page, patterns):
+    """The lines the patterns find in the page, the decision first; [] while the decision is not there."""
     text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?s)<(script|style)\b.*?</\1>", "", page))).split())
-    act = re.search(r"The Committee decided to [^.]*?\bpercent\b", text)  # "...at 3-3/4 to 4 percent"
-    if not act:
-        return []
-    vote = re.search(r"by an? (\d+)\W+(\d+) vote", text)
-    against = re.search(r"Voting against .{0,300}?(?:meeting|\bpercent)\.", text)  # names have dots: "Lisa D. Cook"
-    return [f"{act.group(0)}." + (f" Vote {vote[1]}-{vote[2]}." if vote else "")] + ([against.group(0)] if against else [])
+    found = [re.search(p, text) for p in patterns]
+    return [m.group(0).rstrip(".") + "." for m in found if m] if found[0] else []
 
 
 def get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": BROWSER_UA}), timeout=5) as r:
+    # a new query each time, so a cached copy of the page from before the release is not what comes back
+    req = urllib.request.Request(f"{url}?t={time.time_ns()}", headers={"User-Agent": BROWSER_UA})
+    with urllib.request.urlopen(req, timeout=5) as r:
         return r.read().decode("utf-8", "replace")
 
 
-def watch(e, get, post, clock=time.time, sleep=time.sleep):
-    url = config.FOMC_STATEMENT.format(datetime.fromtimestamp(e["ts"], NY))
+def read(bank, day, get):
+    """(lines, address of the decision's page): no lines while it is not published."""
+    url = bank["page"].format(day).lower()
+    page = get(url)
+    if "link" in bank:  # the list of decisions: follow its link to the day's page once there is one
+        link = re.search(bank["link"].format(day), page)
+        if not link:
+            return [], url
+        url = urljoin(url, html.unescape(link.group(0)))
+        page = get(url)
+    return quote(page, bank["quote"]), url
+
+
+def watch(currency, e, get, post, clock=time.time, sleep=time.sleep):
+    bank = config.WATCH[currency]
+    day = datetime.fromtimestamp(e["ts"], ZoneInfo(bank["tz"]))
     sleep(max(0, e["ts"] - BEFORE - clock()))
     tries = 0
     while clock() < e["ts"] + AFTER:
         tries += 1
         try:
-            lines = decision(get(url))
+            lines, url = read(bank, day, get)
         except Exception:  # "not found" until it is published; a timeout or dropped line is just one more try
             lines = []
         if lines:
             seen = clock()
             at = f"{datetime.fromtimestamp(seen, IST):%H:%M:%S} IST, {seen - e['ts']:.0f} s after the scheduled time"
-            post("red-folder", {"content": "\n".join([f"🇺🇸 **Fed decision**, read on federalreserve.gov at {at}",
+            site = urlsplit(url).netloc.removeprefix("www.")
+            post("red-folder", {"content": "\n".join([f"{FLAGS[currency]} **{bank['bank']} decision**, read on {site} at {at}",
                                                       *lines, f"<{url}>"])})
-            print(f"watch: Fed statement seen at {at} ({tries} tries)")  # in the log, to compare with FinancialJuice
+            print(f"watch: {bank['bank']} decision seen at {at} ({tries} tries)")  # in the log, to compare with FinancialJuice
             # stay until the window closes: the next minute's start then finds this one still running and stops
             sleep(max(0, e["ts"] + AFTER - clock()))
             return
         sleep(EVERY)
-    print(f"watch: no Fed statement at {url} by {AFTER // 60} min after the scheduled time ({tries} tries)", file=sys.stderr)
+    print(f"watch: no {bank['bank']} decision at {bank['page'].format(day).lower()} by {AFTER // 60} min after "
+          f"the scheduled time ({tries} tries)", file=sys.stderr)
 
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     with open("state.json", encoding="utf-8") as f:
-        e = due(json.load(f).get("calendar", []), time.time())
-    if e:
+        found = due(json.load(f).get("calendar", []), time.time())
+    if found:
         discord = Discord(os.environ["DISCORD_BOT_TOKEN"])
         discord.channels()  # looked up now, so the post itself is one request
-        watch(e, get, discord.post)
+        watch(*found, get, discord.post)
 
 
 if __name__ == "__main__":

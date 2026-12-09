@@ -51,9 +51,29 @@ FEED_CHANNEL = {"investinglive": "analysis", "fed": "fed", "fed_speeches": "fed"
 # Put in front of a feed's headlines, for feeds whose headlines do not say who is speaking.
 FEED_LABEL = {"fed_speeches": "Fed speech", "ecb": "ECB", "boe": "BoE"}
 
-# The Fed's rate decision is also read straight from the Fed's own site, every 2 seconds around the calendar's
-# "FOMC Statement" (watch.py), and posted in red-folder: the statement appears at this address, dated in New York.
-FOMC_STATEMENT = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{:%Y%m%d}a.htm"
+# Rate decisions read straight from the central bank's own site (watch.py), every 2 seconds from just before the
+# calendar's time, and posted in red-folder. currency -> the calendar event, the bank, its time zone, the page (its
+# address dated in that zone), and what to quote from it: the first pattern is the decision, and the page counts as
+# published once that is there. The ECB's address ends in a code nobody can guess, so its list of decisions is read
+# and "link" picks the page out of it.
+# Left out: the Bank of Canada, RBA and RBNZ refuse scripts (HTTP 403), and the Bank of Japan's statement is a
+# PDF at no set time.
+WATCH = {
+    "USD": {"event": "FOMC Statement", "bank": "Fed", "tz": "America/New_York",
+            "page": "https://www.federalreserve.gov/newsevents/pressreleases/monetary{:%Y%m%d}a.htm",
+            "quote": [r"The Committee decided to [^.]*?\bpercent\b", r"Voting against .{0,300}?(?:meeting|\bpercent)\."]},
+    "EUR": {"event": "Main Refinancing Rate", "bank": "ECB", "tz": "Europe/Berlin",
+            "page": "https://www.ecb.europa.eu/press/govcdec/mopo/{:%Y}/html/index_include.en.html",
+            "link": r"[^\"']*ecb\.mp{:%y%m%d}~\w+\.en\.html",
+            "quote": [r"The Governing Council today decided [^.]*\.", r"The interest rates on the deposit facility.{0,250}?respectively"]},
+    # before 12:00 the page is already there, titled "... (to be published at 12pm)"; the month is in small letters
+    "GBP": {"event": "Official Bank Rate", "bank": "Bank of England", "tz": "Europe/London",
+            "page": "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/{:%Y/%B-%Y}",
+            "quote": [r"(?:Monetary Policy Committee \(MPC\)|MPC) voted .{0,200}?%", r"(?:One|Two|Three|Four) members? voted to .{0,120}?%"]},
+    "CHF": {"event": "SNB Policy Rate", "bank": "SNB", "tz": "Europe/Zurich",
+            "page": "https://www.snb.ch/en/publications/communication/press-releases-restricted/pre_{:%Y%m%d}",
+            "quote": [r"Swiss National Bank [^.]{0,60}?SNB policy rate.{0,60}?%"]},
+}
 
 # A red-folder result normally comes from a FinancialJuice headline. When there is none five minutes after the
 # event, this calendar is asked for the same minute and country. currency -> how its country names start there.
