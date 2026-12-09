@@ -44,6 +44,22 @@ at 0%</h1><p>The Swiss National Bank is leaving the SNB policy rate unchanged at
 assert watch.quote(SNB, W["CHF"]["quote"]) == ["Swiss National Bank leaves SNB policy rate unchanged at 0%."]
 assert watch.quote("<p>Swiss National Bank lowers SNB policy rate to -0.25%</p>", W["CHF"]["quote"]) == [
     "Swiss National Bank lowers SNB policy rate to -0.25%."]
+# the Bank of Japan's PDF as pdftotext gives it: a hold with one against, then a hike (its title says so)
+BOJ = """October 30, 2026\nBank of Japan\nStatement on Monetary Policy\n1. Guideline for money market operations (an 8-1
+majority vote) [Note]\nAt the Monetary Policy Meeting (MPM) held today, the Policy Board of the Bank of Japan decided to set
+the following guideline for money market operations for the intermeeting period:\nThe Bank will encourage the
+uncollateralized overnight call rate to remain at around 1.25\npercent.\n2. Change in the pace of sales of ETFs ...
+[Note] Voting for the action: UEDA Kazuo, HIMINO Ryozo, and SATO Ayano. Voting against the action: TAKATA Hajime.
+Takata Hajime considered that ... remain at around 1.5 percent."""
+assert watch.quote(BOJ, W["JPY"]["quote"]) == [
+    "The Bank will encourage the uncollateralized overnight call rate to remain at around 1.25 percent.",
+    "Voting against the action: TAKATA Hajime."]
+assert watch.quote("""Bank of Japan\nChange in the Guideline for Money Market Operations\n1. At the Monetary Policy Meeting
+held today, the Policy Board decided, by a 7-2 majority vote, to set the following guideline ...: [Note]\nThe Bank will
+encourage the uncollateralized overnight call rate to remain at around 1.25 percent.1\n2. In accordance with the change in
+the guideline ... Voting against the action: ASADA Toichiro and SATO Ayano. Asada Toichiro dissented""", W["JPY"]["quote"]) == [
+    "The Bank will encourage the uncollateralized overnight call rate to remain at around 1.25 percent.",
+    "Change in the Guideline for Money Market Operations.", "Voting against the action: ASADA Toichiro and SATO Ayano."]
 assert all(watch.quote("<h1>Page not found</h1>", bank["quote"]) == [] for bank in W.values())
 
 # Thursday 10 Dec 00:30 IST is Wednesday 9 Dec 14:00 in New York: the page is dated the 9th
@@ -104,5 +120,19 @@ assert watch.read(W["EUR"], day, pages.get) == (
 # the Bank of England's address has the month's name in small letters
 boe = {"https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/december-2026": BOE}
 assert watch.read(W["GBP"], datetime(2026, 12, 17, 12, tzinfo=watch.ZoneInfo("Europe/London")), boe.get)[0]
+
+# the Bank of Japan: the calendar's 11:30 Tokyo is only the earliest, so it is read until 15:00, and once out the
+# calendar moves the time to the real one (12:11 here) without the window moving with it
+TSJ = int(datetime(2026, 12, 18, 11, 30, tzinfo=watch.ZoneInfo("Asia/Tokyo")).timestamp())
+EVJ = {"title": "BOJ Policy Rate", "country": "JPY", "ts": TSJ}
+assert watch.due([EVJ], TSJ - 110) == ("JPY", EVJ) and watch.due([EVJ], TSJ + 12599) == ("JPY", EVJ)
+assert watch.due([EVJ], TSJ + 12600) is None and watch.due([{**EVJ, "ts": TSJ + 41 * 60}], TSJ + 12600) is None
+clock, posts = Clock(TSJ - 20), []
+PDF = "https://www.boj.or.jp/en/mopo/mpmdeci/mpr_2026/k261218a.pdf"
+watch.watch("JPY", EVJ, {PDF: BOJ}.__getitem__, lambda ch, body: posts.append(body), clock, clock.sleep)
+assert posts[0]["content"].splitlines() == [
+    "🇯🇵 **Bank of Japan decision**, read on boj.or.jp at 07:59:40 IST, -20 s after the scheduled time",
+    *watch.quote(BOJ, W["JPY"]["quote"]), f"<{PDF}>"]
+assert clock() == TSJ + 12600
 
 print("all tests passed")

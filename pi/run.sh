@@ -10,8 +10,9 @@ set -a
 . "$HOME/.trade-feed-env"
 set +a
 
-# A Fed decision is read straight from the Fed's site by its own process, with its own lock: it asks every
-# 2 seconds for up to five minutes, and neither it nor a slow feed run may hold up the other. Ends at once when none is due.
+# A rate decision is read straight from the bank's own site by its own process, with its own lock: it asks every
+# 2 seconds until its window closes (5 minutes; for the BoJ, 15:00 Tokyo), and neither it nor a slow feed run may
+# hold up the other. Ends at once when none is due.
 flock -n "$HOME/.trade-watch.lock" python3 watch.py &
 
 # one run at a time: a slow run makes the next one skip, not pile up

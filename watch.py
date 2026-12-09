@@ -5,6 +5,7 @@ import html
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.request
@@ -20,12 +21,21 @@ from feed import BROWSER_UA, FLAGS, IST, Discord
 EVERY, BEFORE, AFTER = 2, 20, 300
 
 
+def end(e, bank):
+    """When the window closes: AFTER past the calendar's time, or for a bank with no set time the hour "until" on its
+    day. That one stays put when the calendar moves the time to the real one, so a decision is not read twice."""
+    if "until" not in bank:
+        return e["ts"] + AFTER
+    day = datetime.fromtimestamp(e["ts"], ZoneInfo(bank["tz"]))
+    return day.replace(hour=bank["until"], minute=0, second=0).timestamp()
+
+
 def due(events, now):
     """(currency, event) of the decision to watch for: one whose window opens within 90 seconds (one cron minute) or
-    is open. shortcut: one at a time, so of two banks deciding within the same 5 minutes only the first is read."""
+    is open. shortcut: one at a time, so of two banks deciding in the same window only the first is read."""
     for e in events:
         bank = config.WATCH.get(e["country"])
-        if bank and e["title"] == bank["event"] and e["ts"] - BEFORE - 90 <= now < e["ts"] + AFTER:
+        if bank and e["title"] == bank["event"] and e["ts"] - BEFORE - 90 <= now < end(e, bank):
             return e["country"], e
     return None
 
@@ -38,10 +48,15 @@ def quote(page, patterns):
 
 
 def get(url):
-    # a new query each time, so a cached copy of the page from before the release is not what comes back
-    req = urllib.request.Request(f"{url}?t={time.time_ns()}", headers={"User-Agent": BROWSER_UA})
+    # a new query each time, so a cached copy of the page from before the release is not what comes back; not for
+    # the BoJ's PDF: its site has no cache and answers a query with a redirect to the address without it
+    pdf = url.endswith(".pdf")
+    req = urllib.request.Request(url if pdf else f"{url}?t={time.time_ns()}", headers={"User-Agent": BROWSER_UA})
     with urllib.request.urlopen(req, timeout=5) as r:
-        return r.read().decode("utf-8", "replace")
+        body = r.read()
+    if pdf:
+        body = subprocess.run(["pdftotext", "-", "-"], input=body, capture_output=True, check=True).stdout
+    return body.decode("utf-8", "replace")
 
 
 def read(bank, day, get):
@@ -61,8 +76,8 @@ def watch(currency, e, get, post, clock=time.time, sleep=time.sleep):
     bank = config.WATCH[currency]
     day = datetime.fromtimestamp(e["ts"], ZoneInfo(bank["tz"]))
     sleep(max(0, e["ts"] - BEFORE - clock()))
-    tries = 0
-    while clock() < e["ts"] + AFTER:
+    tries, stop = 0, end(e, bank)
+    while clock() < stop:
         tries += 1
         try:
             lines, url = read(bank, day, get)
@@ -76,11 +91,11 @@ def watch(currency, e, get, post, clock=time.time, sleep=time.sleep):
                                                       *lines, f"<{url}>"])})
             print(f"watch: {bank['bank']} decision seen at {at} ({tries} tries)")  # in the log, to compare with FinancialJuice
             # stay until the window closes: the next minute's start then finds this one still running and stops
-            sleep(max(0, e["ts"] + AFTER - clock()))
+            sleep(max(0, stop - clock()))
             return
         sleep(EVERY)
-    print(f"watch: no {bank['bank']} decision at {bank['page'].format(day).lower()} by {AFTER // 60} min after "
-          f"the scheduled time ({tries} tries)", file=sys.stderr)
+    print(f"watch: no {bank['bank']} decision at {bank['page'].format(day).lower()} by "
+          f"{datetime.fromtimestamp(stop, IST):%H:%M} IST ({tries} tries)", file=sys.stderr)
 
 
 def main():

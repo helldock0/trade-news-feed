@@ -56,8 +56,7 @@ FEED_LABEL = {"fed_speeches": "Fed speech", "ecb": "ECB", "boe": "BoE"}
 # address dated in that zone), and what to quote from it: the first pattern is the decision, and the page counts as
 # published once that is there. The ECB's address ends in a code nobody can guess, so its list of decisions is read
 # and "link" picks the page out of it.
-# Left out: the Bank of Canada, RBA and RBNZ refuse scripts (HTTP 403), and the Bank of Japan's statement is a
-# PDF at no set time.
+# Left out: the Bank of Canada, RBA and RBNZ refuse scripts (HTTP 403).
 WATCH = {
     "USD": {"event": "FOMC Statement", "bank": "Fed", "tz": "America/New_York",
             "page": "https://www.federalreserve.gov/newsevents/pressreleases/monetary{:%Y%m%d}a.htm",
@@ -73,6 +72,13 @@ WATCH = {
     "CHF": {"event": "SNB Policy Rate", "bank": "SNB", "tz": "Europe/Zurich",
             "page": "https://www.snb.ch/en/publications/communication/press-releases-restricted/pre_{:%Y%m%d}",
             "quote": [r"Swiss National Bank [^.]{0,60}?SNB policy rate.{0,60}?%"]},
+    # no set time: the calendar gives 11:30 Tokyo, the earliest it can come (lately 12:00-12:20), and moves it to the
+    # real time once out, so it is read until 15:00 that day ("until"). A PDF, read with pdftotext. The rate line is
+    # the same for a hold and a change, so the change's title is quoted too.
+    "JPY": {"event": "BOJ Policy Rate", "bank": "Bank of Japan", "tz": "Asia/Tokyo", "until": 15,
+            "page": "https://www.boj.or.jp/en/mopo/mpmdeci/mpr_{0:%Y}/k{0:%y%m%d}a.pdf",
+            "quote": [r"The Bank will encourage the uncollateralized overnight call rate to remain at around [\d.]+ percent",
+                      r"Change in the Guideline for Money Market Operations", r"Voting against the action: [^.]*"]},
 }
 
 # A red-folder result normally comes from a FinancialJuice headline. When there is none five minutes after the
