@@ -286,14 +286,15 @@ VISION_ASK = (
 # A provider's key is read from <PROVIDER>_API_KEY: DEEPSEEK_API_KEY, OPENROUTER_API_KEY.
 AI_PROVIDERS = {
     # DeepSeek thinks before it answers and bills that thinking as output. A little thinking, and never more
-    # than 2000 tokens out: at its dearest hour that caps a note at about a quarter of a cent.
+    # than 4000 tokens out: at its dearest hour that caps a note at about half a cent. 2000 cut notes short:
+    # the thinking used it all (1 expiry note in 4, 2026-12-09). Quick answers do not think, and keep 2000.
     # Cheapest: {"thinking": {"type": "disabled"}}. Most careful: {"reasoning_effort": "high"}.
     "deepseek": {"url": "https://api.deepseek.com/chat/completions",
-                 "extra": {"reasoning_effort": "low", "max_tokens": 2000},
+                 "extra": {"reasoning_effort": "low", "max_tokens": 4000},
                  "quick": {"thinking": {"type": "disabled"}, "max_tokens": 2000}},
-    # A little thinking, and never more than 2000 tokens out: at $0.20 a million that caps a note at $0.0004.
+    # The same: never more than 4000 tokens out, at $0.20 a million that caps a note at $0.0008.
     "openrouter": {"url": "https://openrouter.ai/api/v1/chat/completions",
-                   "extra": {"max_completion_tokens": 2000, "reasoning": {"effort": "low"}},
+                   "extra": {"max_completion_tokens": 4000, "reasoning": {"effort": "low"}},
                    "quick": {"max_completion_tokens": 2000, "reasoning": {"enabled": False}}},
 }
 
