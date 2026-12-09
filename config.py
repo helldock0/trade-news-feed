@@ -51,6 +51,10 @@ FEED_CHANNEL = {"investinglive": "analysis", "fed": "fed", "fed_speeches": "fed"
 # Put in front of a feed's headlines, for feeds whose headlines do not say who is speaking.
 FEED_LABEL = {"fed_speeches": "Fed speech", "ecb": "ECB", "boe": "BoE"}
 
+# The Fed's rate decision is also read straight from the Fed's own site, every 2 seconds around the calendar's
+# "FOMC Statement" (watch.py), and posted in red-folder: the statement appears at this address, dated in New York.
+FOMC_STATEMENT = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{:%Y%m%d}a.htm"
+
 # A red-folder result normally comes from a FinancialJuice headline. When there is none five minutes after the
 # event, this calendar is asked for the same minute and country. currency -> how its country names start there.
 RESULTS_URL = "https://www.myfxbook.com/rss/forex-economic-calendar-events"

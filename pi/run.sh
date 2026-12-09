@@ -6,6 +6,14 @@
 cd "$(dirname "$0")/.." || exit 1
 [ -r "$HOME/.trade-feed-env" ] || exit 0
 
+set -a
+. "$HOME/.trade-feed-env"
+set +a
+
+# A Fed decision is read straight from the Fed's site by its own process, with its own lock: it asks every
+# 2 seconds for up to five minutes, and neither it nor a slow feed run may hold up the other. Ends at once when none is due.
+flock -n "$HOME/.trade-watch.lock" python3 watch.py &
+
 # one run at a time: a slow run makes the next one skip, not pile up
 exec 9> "$HOME/.trade-feed.lock"
 flock -n 9 || exit 0
@@ -14,9 +22,6 @@ flock -n 9 || exit 0
 # (Asking the port, not the process list: any command that merely mentions the script would look like the server.)
 ss -ltnH "sport = :8771" | grep -q . || setsid python3 pi/serve.py 8771 > /dev/null 2>&1 9>&- &
 
-set -a
-. "$HOME/.trade-feed-env"
-set +a
 python3 feed.py
 
 # keep the log short: once a day, drop all but the last 2000 lines
