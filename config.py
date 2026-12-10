@@ -298,6 +298,8 @@ AI_MODELS = [
     # and the next entry takes over by itself. Delete this line once that shows in the log every time.
     ["deepseek", "deepseek-flash"],
     ["openrouter", "deepseek/deepseek-v4.1-flash-1017"],  # the same model, about a tenth of the price
+    # Free, 9 s a note when tested 2026-12-10, but its thinking cannot be switched off: quick asks fall to Nemotron.
+    ["openrouter", "meta/muse-ember-1.1:free"],
     ["openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free"],
 ]
 
